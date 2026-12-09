@@ -6,6 +6,7 @@ Usage (from the repo root)::
     python -m cloudsonde.fetch --date 20261209       # a specific day
     python -m cloudsonde.fetch --stations GYX,ALB --force
     python -m cloudsonde.fetch --obs-only            # re-pull METAR/ASOS for records already archived
+    python -m cloudsonde.fetch --sat-only            # (re)fill the GOES cloud-mask / cloud-top check
 
 Source order: the SPC text file (``--source spc``) is used only if SPC's robots.txt allows
 this client; otherwise (or on failure) the Iowa Environmental Mesonet RAOB JSON API is used.
@@ -24,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from . import metar, nws, verify
+from . import goes, metar, nws, verify
 from .analyze import analyze
 from .parse import Sounding, SoundingParseError, parse_iem_json, parse_spc_text
 
@@ -227,6 +228,85 @@ def refresh_obs_in_record(record: dict, config: dict, catalog: list[dict]) -> bo
     return True
 
 
+# ------------------------------------------------------------------ satellite (GOES) check
+SAT_DEFAULTS = dict(enabled=True, radius_km=50, pm_hour_utc=18, max_age_min=20, pm_delay_min=30, give_up_hours=3)
+
+
+def sat_settings(config: dict) -> dict:
+    return {**SAT_DEFAULTS, **config.get("sat", {})}
+
+
+def _pm_layers(record: dict) -> list[dict]:
+    """Layers the afternoon scenario implies: the 12Z layers plus its convective cloud if that is likely."""
+    layers = list(record.get("layers") or [])
+    sc = record["scenarios"][record["meta"]["default_scenario"]]
+    c = sc.get("cloud")
+    if c and (c.get("prob") or 0) >= 0.5:
+        layers.append(dict(base_agl=c["base_agl"], top_agl=c["top_agl"], prob=c["prob"]))
+    return layers
+
+
+def refresh_sat_in_record(record: dict, config: dict, now: datetime | None = None, force: bool = False) -> bool:
+    """Add whichever GOES blocks (12Z, afternoon) can be filled now. Returns True when the record changed.
+
+    A block is retried on later runs until it exists; after `give_up_hours` past its scan time a miss is
+    recorded as null so old records are not re-queried forever (e.g. a site outside the CONUS sector)."""
+    cfg = sat_settings(config)
+    m = record["meta"]
+    if not cfg["enabled"] or not m.get("valid") or m.get("lat") is None or m.get("synthetic"):
+        return False
+    now = now or datetime.now(timezone.utc)
+    valid = datetime.fromisoformat(m["valid"].replace("Z", "+00:00"))
+    times = {"am": valid, "pm": valid.replace(hour=int(cfg["pm_hour_utc"]), minute=0, second=0, microsecond=0)}
+    sat = dict(record.get("sat") or {})
+    changed = False
+    for key, t in times.items():
+        if key in sat and not force:
+            continue
+        if now < t + timedelta(minutes=float(cfg["pm_delay_min"] if key == "pm" else 15)):
+            continue                                              # scan not available yet
+        try:
+            blk = goes.sample(t, m["lat"], m["lon"], float(m.get("station_elev_m") or 0.0), float(cfg["radius_km"]),
+                              float(cfg["max_age_min"]))
+        except Exception as exc:                                  # noqa: BLE001 - satellite data are optional
+            log.warning("%s GOES %s check skipped: %s", m.get("station"), key, exc)
+            blk = None
+        if blk is None and now < t + timedelta(hours=float(cfg["give_up_hours"])):
+            continue
+        sat[key] = blk
+        changed = True
+    if not changed:
+        return False
+    sat.update(source="NOAA GOES ABI L2 (ACMC cloud mask, ACHAC cloud-top height)", radius_km=float(cfg["radius_km"]))
+    try:
+        chk = {}
+        if sat.get("am"):
+            chk["am"] = goes.compare(sat["am"], record["layers"], record["scenarios"][0].get("sky_cover"))
+        if sat.get("pm"):
+            chk["pm"] = goes.compare(sat["pm"], _pm_layers(record), record["scenarios"][m["default_scenario"]].get("sky_cover"))
+        sat["check"] = chk
+    except Exception as exc:                                      # noqa: BLE001
+        log.warning("satellite comparison skipped: %s", exc)
+    record["sat"] = sat
+    return True
+
+
+def backfill_sat(out: pathlib.Path, config: dict) -> int:
+    """Fill missing satellite blocks in every archived record (the afternoon scan only exists hours after the
+    morning run is written). Records that already have both blocks cost nothing."""
+    n = 0
+    for path in sorted((out / "runs").glob("*/*.json")):
+        try:
+            rec = json.loads(path.read_text())
+            if refresh_sat_in_record(rec, config):
+                write_record(out, path.parent.name, path.stem, rec)
+                n += 1
+                log.info("%s %s: satellite check updated (%s)", path.parent.name, path.stem, goes.sat_text(rec["sat"]))
+        except Exception as exc:                                  # noqa: BLE001
+            log.warning("%s: satellite backfill skipped: %s", path, exc)
+    return n
+
+
 # ------------------------------------------------------------------ CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -240,6 +320,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-nws", action="store_true", help="skip the NWS forecast-high lookup")
     ap.add_argument("--no-obs", action="store_true", help="skip the METAR/ASOS lookup")
     ap.add_argument("--obs-only", action="store_true", help="only (re)pull METAR/ASOS for records already archived")
+    ap.add_argument("--no-sat", action="store_true", help="skip the GOES satellite check")
+    ap.add_argument("--sat-only", action="store_true", help="only (re)fill the GOES check for records already archived")
     ap.add_argument("--refresh-stations", action="store_true", help="rebuild the cached METAR station list")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -273,16 +355,33 @@ def main(argv=None) -> int:
         log.info("done: observations refreshed for %d records", n)
         return 0
 
+    use_sat = sat_settings(config)["enabled"] and not args.no_sat
+    if args.sat_only:
+        n = 0
+        for stn in stations:
+            path = out / "runs" / rid / f"{stn}.json"
+            if path.exists():
+                rec = json.loads(path.read_text())
+                if refresh_sat_in_record(rec, config, force=args.force):
+                    write_record(out, rid, stn, rec)
+                    n += 1
+                    log.info("%s: satellite check updated (%s)", stn, goes.sat_text(rec["sat"]))
+        log.info("done: satellite check refreshed for %d records", n)
+        return 0
+
     ok = skipped = missing = 0
     for stn in stations:
         path = out / "runs" / rid / f"{stn}.json"
         if path.exists() and is_real_record(path) and not args.force:
             skipped += 1
+            rec = json.loads(path.read_text())
+            changed = False
             if catalog and not args.no_obs:                       # archived before observations existed (or none found yet)
-                rec = json.loads(path.read_text())
                 if not (rec.get("obs") or {}).get("stations") and refresh_obs_in_record(rec, config, catalog):
-                    write_record(out, rid, stn, rec)
+                    changed = True
                     log.info("%s: added observations to archived record (%d stations)", stn, len(rec["obs"]["stations"]))
+            if changed:
+                write_record(out, rid, stn, rec)
             continue
         try:
             snd = fetch_sounding(stn, dt, args.source)
@@ -303,11 +402,15 @@ def main(argv=None) -> int:
                 tmax, src = res[0], f"NWS forecast ({res[1]})"
         obs = None if args.no_obs else collect_obs(meta, snd.valid or dt, config, catalog)
         record = analyze(snd, meta, tmax_c=tmax, tmax_source=src, obs=obs)
+        if use_sat:
+            refresh_sat_in_record(record, config)
         write_record(out, rid, stn, record)
         ok += 1
         log.info("%s: wrote %s%s", stn, path, f" ({len(obs['stations'])} METAR stations)" if obs else "")
         time.sleep(1.0)      # be polite
 
+    if use_sat:
+        backfill_sat(out, config)
     removed = prune(out, int(config.get("retention_runs", 30)))
     removed += drop_synthetic_if_real_exists(out)
     rebuild_index(out, config)

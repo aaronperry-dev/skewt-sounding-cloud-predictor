@@ -1,3 +1,4 @@
 numpy>=1.26
+h5py>=3.10          # reads the GOES netCDF4 files for the satellite check
 requests>=2.31
 pytest>=8

@@ -400,3 +400,60 @@ def test_rebuild_index_is_a_noop_when_nothing_changed(tmp_path, winter):
     assert (tmp_path / "index.json").read_text() == text and again["updated"] == first["updated"]
     write_record(tmp_path, "2026121012", "GYX", rec)
     assert "2026121012" in rebuild_index(tmp_path, cfg)["stations"]["GYX"]["runs"]
+
+
+# ------------------------------------------------------------------ GOES satellite check
+def test_goes_scan_start_and_projection_roundtrip():
+    from cloudsonde import goes
+    s = goes.scan_start("ABI-L2-ACMC/2026/343/12/OR_ABI-L2-ACMC-M6_G19_s20263431201172_e20263431203545_c20263431204315.nc")
+    assert s == datetime(2026, 12, 9, 12, 1, 17, tzinfo=timezone.utc)
+    proj = goes.Proj({"perspective_point_height": [35786023.0], "semi_major_axis": [6378137.0],
+                      "semi_minor_axis": [6356752.31414], "longitude_of_projection_origin": [-75.0]})
+    x, y = proj.to_xy(43.89, -70.25)
+    lat, lon = proj.to_latlon(np.array([x]), np.array([y]))
+    assert abs(lat[0] - 43.89) < 1e-4 and abs(lon[0] + 70.25) < 1e-4
+
+
+def test_goes_compare_flags_missed_and_hidden_bands():
+    from cloudsonde import goes
+    layers = [dict(base_agl=1600, top_agl=2000, prob=.9), dict(base_agl=5000, top_agl=6500, prob=.9)]
+    blk = dict(cloud_frac=1.0, tops=dict(frac=dict(low=0.0, mid=1.0, high=0.0)))
+    c = goes.compare(blk, layers, 1.0)
+    assert c["cover"] == "agree" and c["bands"] == {"low": "hidden", "mid": "match"}      # low deck is under the mid deck
+    blk2 = dict(cloud_frac=0.2, tops=dict(frac=dict(low=0.1, mid=0.1, high=0.8)))
+    c2 = goes.compare(blk2, layers[:1], 0.9)
+    assert c2["cover"] == "too_cloudy" and c2["bands"]["high"] == "missed"                # thin cirrus the profile did not show
+    assert goes.compare(dict(cloud_frac=0.9), [], 0.0)["cover"] == "too_clear"
+
+
+def test_sat_backfill_waits_for_the_scan_and_never_overwrites(monkeypatch, winter):
+    from cloudsonde import fetch, goes
+    rec = analyze(winter, {"lat": 43.89, "lon": -70.25, "name": "Gray"})
+    rec["meta"]["valid"] = "2026-12-09T12:00:00Z"
+    rec["meta"]["synthetic"] = False
+    calls = []
+
+    def fake(t, lat, lon, elev, radius, age):
+        calls.append(t.hour)
+        return dict(scan=t.isoformat(), age_min=1.0, radius_km=radius, n_pix=500, cloud_frac=0.5, clear_frac=0.5, cloudy_frac=0.4,
+                    satellite="GOES-19", tops=dict(n=20, frac=dict(low=0.5, mid=0.5, high=0.0), p10=900, p50=2500, p90=4000))
+    monkeypatch.setattr(goes, "sample", fake)
+    cfg = {}
+    morning = datetime(2026, 12, 9, 13, 40, tzinfo=timezone.utc)
+    assert fetch.refresh_sat_in_record(rec, cfg, now=morning)
+    assert calls == [12] and "am" in rec["sat"] and "pm" not in rec["sat"]               # afternoon scan not there yet
+    assert not fetch.refresh_sat_in_record(rec, cfg, now=morning)                         # nothing new, no extra request
+    evening = datetime(2026, 12, 9, 21, 0, tzinfo=timezone.utc)
+    assert fetch.refresh_sat_in_record(rec, cfg, now=evening)
+    assert calls == [12, 18] and rec["sat"]["pm"] and set(rec["sat"]["check"]) == {"am", "pm"}
+    assert not fetch.refresh_sat_in_record(rec, cfg, now=evening) and calls == [12, 18]
+
+
+def test_sat_miss_is_retried_until_the_give_up_time(monkeypatch, winter):
+    from cloudsonde import fetch, goes
+    rec = analyze(winter, {"lat": 43.89, "lon": -70.25, "name": "Gray"})
+    rec["meta"].update(valid="2026-12-09T12:00:00Z", synthetic=False)
+    monkeypatch.setattr(goes, "sample", lambda *a, **k: None)
+    assert not fetch.refresh_sat_in_record(rec, {}, now=datetime(2026, 12, 9, 13, 0, tzinfo=timezone.utc))   # data lag: try again later
+    assert fetch.refresh_sat_in_record(rec, {}, now=datetime(2026, 12, 9, 23, 0, tzinfo=timezone.utc))       # long past: record the miss
+    assert rec["sat"]["am"] is None and rec["sat"]["pm"] is None

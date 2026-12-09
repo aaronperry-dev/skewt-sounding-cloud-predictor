@@ -238,3 +238,16 @@ dialog::backdrop { background: #000b; }
 .themebtn { white-space: nowrap; font-size: .78rem; padding: .3rem .65rem; }
 html, body, .panel, .topbar, select, .readout, .interp, .heat, .card, .btn { transition: background-color .15s, border-color .15s, color .15s; }
 @media (prefers-reduced-motion: reduce) { html, body, .panel, .topbar, select, .readout, .interp, .heat, .card, .btn { transition: none; } }
+
+/* ---------- satellite check ---------- */
+.sat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.6rem; min-height: 9rem; }
+.satcol h3 { margin: 0 0 .35rem; font-size: .9rem; }
+.satsub { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: .55rem 0 .25rem; }
+.satrow { display: grid; grid-template-columns: 9.5rem 1fr 2.4rem auto; gap: .5rem; align-items: center; font-size: .8rem; margin: .18rem 0; }
+.satrow .bar { height: 9px; }
+.satrow .bar i.sat { background: var(--accent); } .satrow .bar i.pred { background: var(--conv); } .satrow .bar i.top { background: var(--high); }
+.satrow em { font-style: normal; text-align: right; color: var(--text); }
+.satv { font-size: .8rem; margin: .3rem 0 0; font-weight: 600; }
+.satv.good, .bandv.ok { color: var(--ok); } .satv.bad, .bandv.no { color: var(--no); } .bandv.mid { color: var(--mid-txt); }
+.bandv { font-size: .72rem; white-space: nowrap; min-width: 11rem; }
+@media (max-width: 900px) { .sat-grid { grid-template-columns: minmax(0, 1fr); } .satrow { grid-template-columns: 7.5rem 1fr 2.4rem; } .bandv { grid-column: 1 / -1; min-width: 0; } }

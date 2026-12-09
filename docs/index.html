@@ -108,6 +108,22 @@
   </details>
 </section>
 
+<section class="panel obs sat" id="sat" aria-label="Satellite check">
+  <div class="gal-head">
+    <h2>Satellite check (GOES-East)</h2>
+    <span class="muted fine" id="satNote"></span>
+  </div>
+  <div class="sat-grid" id="satGrid"></div>
+  <details class="obs-help">
+    <summary>Reading this panel</summary>
+    <ul>
+      <li><b>Cloud cover</b> is the share of satellite pixels within 50&nbsp;km of the sounding site that the NOAA clear-sky mask calls cloudy, compared with the sky cover this tool predicts for the same time. The satellite shows a region, the sounding is one point, and the afternoon is compared with the scan at the afternoon hour, so differences of 25 points or less count as agreement.</li>
+      <li><b>Cloud tops</b> are heights of the <i>top</i> of the highest cloud, from the satellite&rsquo;s cloud-top-height product, grouped low (under 2.5&nbsp;km above the site), mid (2.5&ndash;6.5&nbsp;km) and high (above 6.5&nbsp;km). A satellite cannot see under a higher deck, so a predicted lower layer that is not seen is called <i>hidden</i> when higher cloud is present, not wrong. Retrieved heights for thin or low cloud can be off by a kilometre or more, so treat band differences as hints.</li>
+      <li><b>Missed</b> means the satellite sees cloud tops in a band where the sounding found no likely layer. This is the usual signature of the radiosonde reading too dry inside cloud, or of thin high cloud over a dry profile.</li>
+    </ul>
+  </details>
+</section>
+
 <section class="gallery" aria-label="Predicted cloud types">
   <div class="gal-head">
     <h2>Cloud types most likely overhead</h2>

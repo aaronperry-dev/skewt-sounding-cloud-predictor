@@ -85,3 +85,12 @@ PYTHONPATH=src python -m cloudsonde.fetch --stations GYX --force   # real fetch 
 ## Light / dark mode
 
 The page opens in light mode. The button in the top bar switches to dark mode and the choice is remembered in that browser (`localStorage`, key `csv-theme`). Page colours are CSS variables in `docs/style.css` (`:root` = light, `:root[data-theme="dark"]` = dark); the skew-T and sky-column drawings take their colours from the `PALS` table at the top of `docs/app.js` and are redrawn when you switch. The sky in the Sky overhead column stays a sky in both modes.
+
+## Satellite check (GOES)
+
+Each record also carries a `sat` block built from NOAA's public GOES-East ABI Level 2 products on AWS (no key): the **clear-sky mask** (`ABI-L2-ACMC`, 2 km) and the **cloud-top height** (`ABI-L2-ACHAC`, 10 km). Within 50 km of the sounding site it stores the cloudy fraction and the share of cloud tops that are low (< 2.5 km AGL), mid (2.5-6.5 km) or high, at the 12Z scan and at the afternoon scan (18Z, `sat.pm_hour_utc` in `config.json`). The page's *Satellite check* panel compares those with the predicted sky cover and layers and flags cloud tops the sounding did not show ("missed") or predicted layers hidden under a higher deck.
+
+- The afternoon scan does not exist when the morning run is written, so the 21:17 UTC schedule (and every later run) fills it in; a record with both blocks costs nothing on later runs. `python -m cloudsonde.fetch --sat-only [--date YYYYMMDD] [--force]` does it by hand (workflow input `sat_only`).
+- A satellite sees only the top of the highest cloud, so it cannot confirm or deny layers beneath it, and heights of thin or low cloud can be off by 1 km or more. Treat band differences as hints and cover differences as the firmer signal.
+- Needs `h5py` (in `requirements.txt`). Everything fails soft: with no satellite data the panel says so and nothing else changes.
+- `PYTHONPATH=src python scripts/evaluate.py --start 20261110 --end 20261209 --sat --no-metar` scores every rule set against the satellite over a date range (the afternoon prediction uses the profile's default high, not an NWS forecast).

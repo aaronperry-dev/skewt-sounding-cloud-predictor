@@ -50,6 +50,12 @@ for fixture, rid, stn, tmax in cases:
     meta = dict(config["stations"][stn]); meta["source_url"] = None
     obs = demo_obs(meta, snd.valid) if stn == "GYX" else None
     rec = analyze(snd, meta, tmax_c=tmax, tmax_source="demo value", synthetic=True, obs=obs)
+    if stn == "GYX":      # INVENTED satellite numbers so the demo page shows the satellite panel
+        am = dict(scan="2026-12-09T11:56:17Z", age_min=1.2, radius_km=50.0, n_pix=1100, cloud_frac=0.96, clear_frac=0.04, cloudy_frac=0.9,
+                  satellite="GOES-19 (demo)", tops=dict(n=44, frac=dict(low=0.35, mid=0.55, high=0.10), p10=1500, p50=3400, p90=7200))
+        pm = dict(am, scan="2026-12-09T17:56:17Z", cloud_frac=0.8, clear_frac=0.2, cloudy_frac=0.7,
+                  tops=dict(n=40, frac=dict(low=0.7, mid=0.3, high=0.0), p10=900, p50=1900, p90=4300))
+        rec["sat"] = dict(am=am, pm=pm, source="SYNTHETIC demo values (invented)", radius_km=50.0)
     write_record(out, rid, stn, rec)
     print("wrote", rid, stn)
 rebuild_index(out, config)

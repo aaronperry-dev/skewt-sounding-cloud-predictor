@@ -579,6 +579,57 @@
     });
     tbl.replaceChildren(head, h('tbody', {}, ...rows));
   }
+  // ---------- satellite (GOES) check ----------
+  const SAT = { tol: 0.25, present: 0.15, lowMax: 2500, midMax: 6500 };
+  const BANDS = ['low', 'mid', 'high'];
+  const BAND_NAME = { low: 'Low tops (< 2.5 km)', mid: 'Mid tops (2.5\u20136.5 km)', high: 'High tops (> 6.5 km)' };
+  const satBlock = () => (state.data && state.data.sat && (state.data.sat.am || state.data.sat.pm)) ? state.data.sat : null;
+  const layerBand = L => { const m = (L.base_agl + L.top_agl) / 2; return m < SAT.lowMax ? 'low' : (m < SAT.midMax ? 'mid' : 'high'); };
+  function satCompare(blk, lays, pred) {   // same rules as cloudsonde.goes.compare
+    const out = { sat: blk.cloud_frac, pred };
+    const d = pred - blk.cloud_frac;
+    out.cover = Math.abs(d) <= SAT.tol ? 'agree' : (d > 0 ? 'too_cloudy' : 'too_clear');
+    const fr = blk.tops && blk.tops.frac;
+    if (fr) {
+      const predB = {}, seen = {};
+      BANDS.forEach(b => { predB[b] = lays.some(L => layerBand(L) === b && (L.prob || 0) >= .5); seen[b] = fr[b] >= SAT.present; });
+      out.bands = {};
+      BANDS.forEach((b, i) => {
+        const above = BANDS.slice(i + 1).some(x => seen[x]);
+        out.bands[b] = predB[b] && seen[b] ? 'match' : seen[b] ? 'missed' : predB[b] ? (above ? 'hidden' : 'not_seen') : null;
+      });
+    }
+    return out;
+  }
+  const SAT_COVER_TXT = { agree: 'Sky cover agrees with the satellite.', too_cloudy: 'Predicted cover is higher than the satellite shows.', too_clear: 'The satellite shows more cloud than predicted.' };
+  const BAND_MARK = { match: ['\u2713 predicted and seen', 'ok'], missed: ['! seen, not predicted', 'no'], hidden: ['predicted, under higher cloud', 'mid'], not_seen: ['predicted, not seen', 'mid'] };
+  function satColumn(title, blk, cmp, missingMsg) {
+    const col = h('div', { class: 'satcol' }, h('h3', { text: title }));
+    if (!blk) { col.append(h('p', { class: 'muted fine', text: missingMsg })); return col; }
+    const row = (label, v, cls) => h('div', { class: 'satrow' }, h('span', { text: label }), h('div', { class: 'bar' }, h('i', { class: cls || '', style: `width:${Math.round(clamp(v, 0, 1) * 100)}%` })), h('em', { text: pct(v) }));
+    col.append(h('div', { class: 'satsub', text: `Cloud cover within ${blk.radius_km} km \u00B7 scan ${blk.scan.slice(11, 16)}Z` }),
+      row('Satellite', blk.cloud_frac, 'sat'), row('Predicted', cmp.pred, 'pred'),
+      h('p', { class: 'satv ' + (cmp.cover === 'agree' ? 'good' : 'bad'), text: SAT_COVER_TXT[cmp.cover] }));
+    if (blk.tops && blk.tops.frac && cmp.bands) {
+      col.append(h('div', { class: 'satsub', text: `Cloud tops seen from space (${blk.tops.n} retrievals; median ${kft(blk.tops.p50)} kft AGL)` }));
+      BANDS.forEach(b => {
+        const mk = BAND_MARK[cmp.bands[b]];
+        col.append(h('div', { class: 'satrow' }, h('span', { text: BAND_NAME[b] }), h('div', { class: 'bar' }, h('i', { class: 'top', style: `width:${Math.round(blk.tops.frac[b] * 100)}%` })),
+          h('em', { text: pct(blk.tops.frac[b]) }), mk ? h('span', { class: 'bandv ' + mk[1], text: mk[0] }) : null));
+      });
+    } else col.append(h('p', { class: 'muted fine', text: 'No cloud-top heights were retrieved here (few cloudy pixels or the product was unavailable).' }));
+    return col;
+  }
+  function renderSat() {
+    const sec = $('#sat'), s = satBlock(), grid = $('#satGrid');
+    if (!s) { $('#satNote').textContent = ''; grid.replaceChildren(h('p', { class: 'muted fine', text: 'No satellite data is stored with this run yet. It is added automatically (or with: python -m cloudsonde.fetch --sat-only).' })); return; }
+    const d = state.data, am = d.scenarios[0], pmS = d.scenarios[state.k];
+    const pmL = layers().slice(); if (pmS.cloud && (pmS.cloud.prob || 0) >= .5) pmL.push({ base_agl: pmS.cloud.base_agl, top_agl: pmS.cloud.top_agl, prob: pmS.cloud.prob });
+    $('#satNote').textContent = `${(s.am || s.pm).satellite} \u00B7 NOAA ABI cloud mask + cloud-top height` + (d.meta.synthetic ? ' \u00B7 DEMO: invented values' : '');
+    grid.replaceChildren(
+      satColumn('12Z morning', s.am, s.am && satCompare(s.am, layers(), am.sky_cover), 'The 12Z scan could not be retrieved for this site.'),
+      satColumn(`Afternoon (chosen high ${Math.round(pmS.tmax_f)}\u00B0F)`, s.pm, s.pm && satCompare(s.pm, pmL, pmS.sky_cover), 'The afternoon scan is not available yet. It is added by the evening update.'));
+  }
   const seenIn = id => (obsBlock() ? obsBlock().stations.filter(s => (s.types || []).some(t => t.genus === id)).map(s => s.icao) : []);
 
   // A real photo of the cloud genus, cropped to the layer's height band with soft edges so it blends into the sky.
@@ -618,6 +669,7 @@
       ['Freezing level', fz == null ? 'n/a' : fz === 0 ? 'surface' : `${ft(fz).toLocaleString()} ft`],
     ];
     if (m.cu_onset_f != null) chips.push(['Cu onset', `≥${Math.round(m.cu_onset_f)}°F`]);
+    const sb = satBlock(); if (sb && sb.am) chips.push(['GOES 12Z', `${pct(sb.am.cloud_frac)} cloud vs ${pct(am.sky_cover)}`]);
     const ob = obsBlock(); if (ob && ob.summary && ob.summary.n) chips.push(['METAR check', `${ob.summary.n_match + ob.summary.n_clear_ok}/${ob.summary.n} agree` + (ob.summary.n_near ? `, ${ob.summary.n_near} near` : '')]);
     $('#chips').replaceChildren(...chips.map(([a, b]) => h('span', { class: 'chip' }, a + ' ', h('b', { text: b }))));
   }
@@ -757,7 +809,7 @@
   }
   function renderAll(light) {
     if (!state.data) return;
-    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); renderObs(); writeHash();
+    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); renderObs(); renderSat(); writeHash();
   }
 
   init();
