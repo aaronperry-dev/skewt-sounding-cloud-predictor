@@ -1,0 +1,80 @@
+name: Update soundings and deploy site
+
+on:
+  schedule:
+    # 12Z soundings are normally on the servers ~13:00-13:30 UTC; retry later in case of delays.
+    - cron: "40 13 * * *"
+    - cron: "25 14 * * *"
+    - cron: "15 15 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "UTC date to fetch, YYYYMMDD (blank = latest)"
+        required: false
+      force:
+        description: "Re-fetch even if already archived"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["docs/**", "src/**", "config/**", "scripts/**", ".github/workflows/update.yml"]
+
+permissions:
+  contents: write     # commit the archived JSON
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q tests
+
+      - name: Fetch cloud photos (Wikimedia Commons, free licences only; skips ones already saved)
+        run: python scripts/fetch_cloud_images.py
+        continue-on-error: true
+
+      - name: Fetch and analyze soundings
+        env:
+          PYTHONPATH: src
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.date }}" ]; then ARGS="$ARGS --date ${{ github.event.inputs.date }}"; fi
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then ARGS="$ARGS --force"; fi
+          python -m cloudsonde.fetch $ARGS
+
+      - name: Commit archive and photos
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A docs/data docs/img
+          if git diff --cached --quiet; then
+            echo "nothing new to commit"
+          else
+            git commit -m "Update soundings and cloud photos [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v4
