@@ -60,39 +60,37 @@
     <svg id="column" viewBox="0 0 380 760" role="img" aria-label="Predicted cloud layers by height"></svg>
     <div class="credits" id="colCredits"></div>
   </section>
+</main>
 
-  <!-- ============ AFTERNOON HIGH + DETECTED LAYERS (below both charts) ============ -->
-  <section class="panel p-below" aria-label="Afternoon high scenario and detected moist layers">
-    <div class="heat" id="heat">
-      <div class="heat-row">
-        <label for="tmax">Afternoon high</label>
-        <output id="tmaxOut"></output>
-        <span id="tmaxSrc" class="muted"></span>
-        <button id="tmaxReset" class="btn" type="button">Reset</button>
-      </div>
-      <input id="tmax" type="range" min="0" max="30" step="1" value="0" aria-label="Afternoon high temperature scenario">
-      <div class="heat-scale"><span id="heatMin"></span><span id="heatOnset" class="muted"></span><span id="heatMax"></span></div>
+<!-- ============ SUMMARY, AFTERNOON HIGH, LAYERS, INDICES (below both charts) ============ -->
+<section class="panel p-below" aria-label="Cloud prediction summary, afternoon high scenario, detected layers and sounding indices">
+  <div class="interp" id="interp">
+    <div class="headline" id="headline"></div>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <div class="heat" id="heat">
+    <div class="heat-row">
+      <label for="tmax">Afternoon high</label>
+      <output id="tmaxOut"></output>
+      <span id="tmaxSrc" class="muted"></span>
+      <button id="tmaxReset" class="btn" type="button">Reset</button>
     </div>
+    <input id="tmax" type="range" min="0" max="30" step="1" value="0" aria-label="Afternoon high temperature scenario">
+    <div class="heat-scale"><span id="heatMin"></span><span id="heatOnset" class="muted"></span><span id="heatMax"></span></div>
+  </div>
 
+  <div class="below-grid">
     <div class="tbl-block">
       <h2>Detected moist layers (12Z)</h2>
       <div class="tablewrap"><table id="layerTable"></table></div>
     </div>
-  </section>
-
-  <!-- ============ PREDICTIONS ============ -->
-  <section class="panel p-pred" aria-label="Cloud predictions">
-    <div class="interp" id="interp">
-      <div class="headline" id="headline"></div>
-      <div class="chips" id="chips"></div>
-    </div>
-
     <div class="tbl-block">
       <h2>Sounding indices</h2>
       <dl id="indices" class="kv"></dl>
     </div>
-  </section>
-</main>
+  </div>
+</section>
 
 <section class="panel obs" id="obs" aria-label="Surface observations near the sounding">
   <div class="gal-head">

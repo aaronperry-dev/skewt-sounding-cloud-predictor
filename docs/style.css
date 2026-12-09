@@ -83,10 +83,12 @@ select { background: var(--panel2); color: var(--text); border: 1px solid var(--
 
 /* ---------- main grid ---------- */
 .grid { display: grid; gap: .8rem; padding: .8rem 1.1rem; align-items: start;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, .62fr) minmax(0, 1.2fr);
-  grid-template-areas: "skew col pred" "below below pred"; }
-.p-skew { grid-area: skew; } .p-col { grid-area: col; } .p-below { grid-area: below; } .p-pred { grid-area: pred; }
-.p-below { display: flex; flex-direction: column; gap: .8rem; }
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+/* summary, afternoon-high slider, layers and indices sit under both charts, full width like the other sections */
+.p-below { display: flex; flex-direction: column; gap: .8rem; margin: 0 1.1rem .8rem; }
+.p-below .interp { height: auto; min-height: 7rem; gap: .6rem; }
+.below-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: .8rem 2rem; align-items: start; }
+.below-grid .kv { grid-template-columns: 1fr auto 1fr auto; gap: .2rem .8rem; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .7rem .8rem .8rem; min-width: 0; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; height: 32px; margin-bottom: .4rem; }
 .legend { display: flex; align-items: center; gap: .35rem; font-size: .7rem; color: var(--muted); flex-wrap: wrap; }
@@ -115,7 +117,6 @@ svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif
 .tab.on { background: var(--accent); color: var(--onaccent); font-weight: 650; }
 
 /* ---------- predictions ---------- */
-.p-pred { display: flex; flex-direction: column; gap: .7rem; }
 .tbl-block h2 { margin-bottom: .35rem; }
 .tbl-block .kv { grid-template-columns: 1fr auto 1fr auto; gap: .2rem .8rem; }
 .tbl-block .kv dd { margin-right: .4rem; }
@@ -190,12 +191,15 @@ dialog::backdrop { background: #000b; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
-  .grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, .85fr); grid-template-areas: "skew col" "below below" "pred pred"; }
+  .grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, .85fr); }
+  .below-grid { grid-template-columns: minmax(0, 1fr); }
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tbl-block .kv { grid-template-columns: 1fr auto 1fr auto; }
 }
 @media (max-width: 760px) {
-  .grid { grid-template-columns: minmax(0, 1fr); padding: .6rem; grid-template-areas: "skew" "col" "below" "pred"; }
+  .grid { grid-template-columns: minmax(0, 1fr); padding: .6rem; }
+  .p-below { margin-left: .6rem; margin-right: .6rem; }
+  .below-grid { grid-template-columns: minmax(0, 1fr); }
   .gallery, .lower { padding-left: .6rem; padding-right: .6rem; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lower details ol { columns: 1; }
