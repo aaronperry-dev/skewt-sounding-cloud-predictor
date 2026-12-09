@@ -1,11 +1,11 @@
 """Download openly-licensed cloud photographs from Wikimedia Commons into docs/img/clouds/.
 
 For every cloud in docs/clouds.json this:
-  1. asks Wikipedia for the lead image of the cloud's article,
-  2. reads that file's licence/author from Wikimedia Commons,
-  3. keeps it only if the licence is free to redistribute with attribution
-     (CC0 / public domain / CC BY / CC BY-SA, no NC or ND), and
-  4. saves a ~800 px JPEG plus author/licence info in docs/data/cloud_credits.json,
+  1. asks Wikipedia for the cloud article's lead image, plus the other images in the article,
+  2. walks those candidates (JPEG photos only, never video/diagrams) and reads each file's
+     licence and author from Wikimedia Commons,
+  3. keeps the first one with a free licence (CC0 / public domain / CC BY / CC BY-SA, no NC or ND), and
+  4. saves an ~800 px JPEG plus author/licence info in docs/data/cloud_credits.json,
      which the web page prints under each photo.
 
 WMO International Cloud Atlas photos are deliberately NOT used: its copyright page allows
@@ -31,6 +31,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 UA = "cloudsonde-dashboard/0.1 (personal weather dashboard; https://github.com/aaronperry-dev) python-requests"
 WIKI = "https://en.wikipedia.org/w/api.php"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
+MAX_CANDIDATES = 8
+SKIP_WORDS = ("logo", "icon", "flag", "symbol", "map", "diagram", "chart", "commons-", "question", "stub", "edit-", "wiki")
 
 
 def license_ok(short_name: str) -> bool:
@@ -41,30 +43,62 @@ def license_ok(short_name: str) -> bool:
     return s.startswith(("cc0", "public domain", "pd", "cc by", "cc-by", "attribution"))
 
 
+def is_photo_name(name: str) -> bool:
+    n = name.lower()
+    return n.endswith((".jpg", ".jpeg")) and not any(w in n for w in SKIP_WORDS)
+
+
 def clean_html(v: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", v or ""))).strip()
 
 
-def lead_image(session, title):
-    r = session.get(WIKI, params=dict(action="query", format="json", redirects=1, prop="pageimages",
-                                      piprop="name|thumbnail", pithumbsize=800, titles=title), timeout=30)
+def candidates(session, title):
+    """Lead image first, then the other JPEG photos used in the article."""
+    r = session.get(WIKI, params=dict(action="query", format="json", redirects=1, prop="pageimages|images",
+                                      piprop="name", imlimit=60, titles=title), timeout=30)
     r.raise_for_status()
     page = next(iter(r.json()["query"]["pages"].values()))
-    if "thumbnail" not in page or "pageimage" not in page:
-        return None
-    return page["pageimage"], page["thumbnail"]["source"]
+    names = []
+    if page.get("pageimage"):
+        names.append(page["pageimage"].replace("_", " "))
+    for im in page.get("images", []):
+        n = im["title"].split(":", 1)[-1]
+        if n not in names:
+            names.append(n)
+    return [n for n in names if is_photo_name(n)][:MAX_CANDIDATES]
 
 
 def file_meta(session, filename):
-    r = session.get(COMMONS, params=dict(action="query", format="json", prop="imageinfo",
-                                         iiprop="extmetadata|url", titles="File:" + filename), timeout=30)
+    r = session.get(COMMONS, params=dict(action="query", format="json", prop="imageinfo", iiprop="extmetadata|url",
+                                         iiurlwidth=800, titles="File:" + filename), timeout=30)
     r.raise_for_status()
     page = next(iter(r.json()["query"]["pages"].values()))
     info = (page.get("imageinfo") or [{}])[0]
     md = info.get("extmetadata", {})
     g = lambda k: clean_html(md.get(k, {}).get("value", ""))
     return dict(author=g("Artist") or "Unknown author", license=g("LicenseShortName"), license_url=g("LicenseUrl"),
-                page=info.get("descriptionurl"), title=filename)
+                page=info.get("descriptionurl"), title=filename), info.get("thumburl")
+
+
+def fetch_one(session, cloud, dest: pathlib.Path):
+    """Return the credit dict for the first usable candidate (and write the JPEG), or None."""
+    for filename in candidates(session, cloud["wiki"]):
+        meta, thumb = file_meta(session, filename)
+        if not thumb or not license_ok(meta["license"]):
+            print(f"  {cloud['id']}: skip {filename} (licence '{meta['license']}')")
+            continue
+        img = session.get(thumb, timeout=60)
+        img.raise_for_status()
+        if "jpeg" not in img.headers.get("content-type", ""):
+            print(f"  {cloud['id']}: skip {filename} (not a JPEG)")
+            continue
+        dest.write_bytes(img.content)
+        return meta
+    return None
+
+
+def is_stale(credit) -> bool:
+    return not credit or not str(credit.get("title", "")).lower().endswith((".jpg", ".jpeg"))
 
 
 def main() -> int:
@@ -81,30 +115,22 @@ def main() -> int:
     got = skipped = 0
     for c in catalog:
         dest = out_dir / f"{c['id']}.jpg"
-        if dest.exists() and c["id"] in credits and not args.force:
+        if dest.exists() and not is_stale(credits.get(c["id"])) and not args.force:
             skipped += 1
             continue
         try:
-            li = lead_image(s, c["wiki"])
-            if not li:
-                print(f"  {c['id']}: no lead image for '{c['wiki']}'")
-                continue
-            filename, thumb = li
-            meta = file_meta(s, filename)
-            if not license_ok(meta["license"]):
-                print(f"  {c['id']}: skipped, licence '{meta['license']}' is not freely redistributable ({filename})")
-                continue
-            img = s.get(thumb, timeout=60)
-            img.raise_for_status()
-            if "jpeg" not in img.headers.get("content-type", ""):
-                print(f"  {c['id']}: skipped, not a JPEG ({img.headers.get('content-type')})")
-                continue
-            dest.write_bytes(img.content)
-            credits[c["id"]] = meta
-            got += 1
-            print(f"  {c['id']}: {filename} - {meta['author']} - {meta['license']}")
+            meta = fetch_one(s, c, dest)
         except Exception as exc:
             print(f"  {c['id']}: failed ({exc})")
+            continue
+        if meta:
+            credits[c["id"]] = meta
+            got += 1
+            print(f"  {c['id']}: {meta['title']} - {meta['author']} - {meta['license']}")
+        else:
+            credits.pop(c["id"], None)
+            dest.unlink(missing_ok=True)       # never keep a stale, unlicensed or video-derived image
+            print(f"  {c['id']}: no freely-licensed JPEG found; page will use its fallback")
         time.sleep(0.5)
     cred_path.parent.mkdir(parents=True, exist_ok=True)
     cred_path.write_text(json.dumps(credits, indent=1, ensure_ascii=False))

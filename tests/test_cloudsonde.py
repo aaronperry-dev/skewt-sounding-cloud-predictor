@@ -174,3 +174,46 @@ def test_photo_licence_filter():
     spec.loader.exec_module(m)
     assert all(m.license_ok(x) for x in ("CC BY-SA 4.0", "CC BY 2.0", "CC0", "Public domain"))
     assert not any(m.license_ok(x) for x in ("CC BY-NC 2.0", "CC BY-ND 4.0", "", "Fair use"))
+
+
+def _load_fci():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fci", ROOT / "scripts" / "fetch_cloud_images.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_photo_candidates_reject_video_and_diagrams():
+    m = _load_fci()
+    assert m.is_photo_name("Cirrus field.jpg") and m.is_photo_name("X.JPEG")
+    assert not m.is_photo_name("Jet-contrails-tokyosky-japan-2018.webm")
+    assert not m.is_photo_name("Commons-logo.svg") and not m.is_photo_name("Cloud diagram.jpg")
+    assert m.is_stale(None) and m.is_stale({"title": "clip.webm"}) and not m.is_stale({"title": "a.jpg"})
+
+
+def test_fetch_one_skips_bad_licence_and_video(tmp_path):
+    m = _load_fci()
+
+    class R:
+        def __init__(self, js=None, content=b"", ctype="application/json"):
+            self._js, self.content, self.headers = js, content, {"content-type": ctype}
+        def json(self): return self._js
+        def raise_for_status(self): pass
+
+    meta = {"A.jpg": ("CC BY-NC 2.0", "t1"), "B.jpg": ("CC BY-SA 4.0", "t2")}
+
+    class S:
+        def get(self, url, params=None, timeout=0):
+            if url == m.WIKI:
+                return R({"query": {"pages": {"1": {"pageimage": "V.webm", "images": [{"title": "File:A.jpg"}, {"title": "File:B.jpg"}]}}}})
+            if url == m.COMMONS:
+                n = params["titles"][5:]
+                lic, th = meta[n]
+                return R({"query": {"pages": {"1": {"imageinfo": [{"thumburl": th, "descriptionurl": "d", "extmetadata": {
+                    "Artist": {"value": "<b>Jane</b>"}, "LicenseShortName": {"value": lic}}}]}}}})
+            return R(content=b"JPEGDATA", ctype="image/jpeg")
+
+    dest = tmp_path / "x.jpg"
+    got = m.fetch_one(S(), {"id": "x", "wiki": "X"}, dest)
+    assert got["title"] == "B.jpg" and got["author"] == "Jane" and dest.read_bytes() == b"JPEGDATA"
