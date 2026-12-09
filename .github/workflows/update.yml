@@ -23,6 +23,7 @@ permissions:
   contents: write     # commit the archived JSON
   pages: write
   id-token: write
+  actions: read       # deploy-pages looks up the uploaded artifact; without this it finds 0 artifacts
 
 concurrency:
   group: pages
