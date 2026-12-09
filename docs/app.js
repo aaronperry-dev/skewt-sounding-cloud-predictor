@@ -39,11 +39,11 @@
     dark:  { plot: '#0a0f14', iso: '#ffffff14', isoCold: '#9ecae133', iso0: '#6baed6', isobar: '#ffffff22', dry: '#fdae6b24', moist: '#74c47633',
              mix: '#9ecae133', frame: '#3b4a5a', text: '#94a3b2', zeroTxt: '#6baed6', lblBg: '#0a0f14', lblOp: .82, lblTxt: '#e8eef4', barb: '#cfd8e0',
              cross: '#ffffffaa', dot: '#fff', grid: '#ffffff1c', rhBg: '#0a0f14', rhOp: .78, rhLine: '#9ecae1', warn: '#fec44f', hit: '#a1d99b', miss: '#fdae6b',
-             t: '#e41a1c', td: '#4daf4a', parcel: '#e78ac3' },
+             t: '#e41a1c', td: '#4daf4a', parcel: '#e78ac3', ground: '#2f5a3766', groundLn: '#7fb98a' },
     light: { plot: '#f7f9fb', iso: '#0000001a', isoCold: '#3182bd55', iso0: '#2b7bb9', isobar: '#00000030', dry: '#e6550d40', moist: '#2e8b3a55',
              mix: '#3182bd55', frame: '#8c9bab', text: '#4d5d6f', zeroTxt: '#2b7bb9', lblBg: '#ffffff', lblOp: .92, lblTxt: '#14202b', barb: '#2f3d4b',
              cross: '#000000b0', dot: '#000', grid: '#0000002a', rhBg: '#ffffff', rhOp: .86, rhLine: '#2b7bb9', warn: '#b7791f', hit: '#2e8b3a', miss: '#d9480f',
-             t: '#d7191c', td: '#238b2d', parcel: '#c2379f' }
+             t: '#d7191c', td: '#238b2d', parcel: '#c2379f', ground: '#5a8f6a40', groundLn: '#3d7a50' }
   };
   const THEME_KEY = 'csv-theme';
   let P = PALS.light;
@@ -199,6 +199,8 @@
     const cp = el('clipPath', { id: 'plotclip' }, defs); el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH }, cp);
     el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: P.plot }, svg);
     const g = el('g', { 'clip-path': 'url(#plotclip)' }, svg);
+    const ySfc = yOf(S.p[0]);      // the surface: the sky column puts its ground line at exactly this height
+    if (ySfc < SK.T + SK.PH) el('rect', { x: SK.L, y: ySfc, width: SK.PW, height: SK.T + SK.PH - ySfc, fill: P.ground }, g);
     const grid = el('g', { fill: 'none', 'stroke-width': 1 }, g);
 
     // isotherms
@@ -262,6 +264,8 @@
       el('text', { x, y: SK.T + SK.PH + 14, 'text-anchor': 'middle', 'font-size': 11, fill: T === 0 ? P.zeroTxt : P.text }, svg).textContent = T;
     }
     el('text', { x: SK.L + SK.PW / 2, y: SK.H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: P.text }, svg).textContent = 'Temperature (°C) at 1050 hPa  |  pressure (hPa)';
+    el('path', { d: path([[SK.L, ySfc], [SK.L + SK.PW, ySfc]]), stroke: P.groundLn, 'stroke-width': 1.4 }, svg);
+    el('text', { x: SK.L + 4, y: ySfc - 4, 'font-size': 9.5, fill: P.groundLn }, svg).textContent = `ground ${Math.round(S.p[0])} hPa`;
     // height ticks (AGL, km) on the left of the pressure labels would clash, so put them on the right edge
     for (const zk of [1, 2, 3, 4, 6, 8, 10, 12]) {
       const p = pAtZ(zk * 1000); if (!(p >= SK.pTop)) continue;
@@ -410,20 +414,29 @@
   }
 
   // ------------------------------------------------------------------ SKY COLUMN
-  const CO = { W: 380, H: 760, T: 24, B: 712, zMax: 14000, rx0: 40, rx1: 132, sx0: 150, sx1: 372 };
-  // piecewise-linear height scale: the lowest 3 km get 40% of the column so low clouds stay legible
-  const ZB = [[0, 0], [3000, .40], [6000, .64], [14000, 1]];
-  const yz = z => { z = clamp(z, 0, CO.zMax); let f = 1; for (let i = 1; i < ZB.length; i++) if (z <= ZB[i][0]) { f = ZB[i - 1][1] + (z - ZB[i - 1][0]) / (ZB[i][0] - ZB[i - 1][0]) * (ZB[i][1] - ZB[i - 1][1]); break; } return CO.B - f * (CO.B - CO.T); };
+  // The column shares the skew-T's vertical scale: a height z sits at the y of the pressure at z, so the ground, every
+  // cloud layer and every km mark line up across the two charts (both SVGs are drawn at the same size, see style.css).
+  const CO = { W: 380, H: 760, T: SK.T, B: SK.T + SK.PH, zMax: 14000, rx0: 40, rx1: 132, sx0: 150, sx1: 372 };
+  function setColGeom() {
+    const S = state.data.sounding, lnTop = Math.log(SK.pTop);
+    CO.T = SK.T; CO.B = Math.min(yOf(S.p[0]), SK.T + SK.PH);
+    let z = S.z_agl[S.z_agl.length - 1];                                  // height of the skew-T's top pressure (default: top of sounding)
+    for (let i = 1; i < S.p.length; i++) if (Math.log(S.p[i]) <= lnTop) { const a = Math.log(S.p[i - 1]), b = Math.log(S.p[i]);
+      z = S.z_agl[i - 1] + (lnTop - a) / (b - a) * (S.z_agl[i] - S.z_agl[i - 1]); break; }
+    CO.zMax = Math.max(Math.floor(z / 100) * 100, 3000);
+  }
+  const yz = z => clamp(yOf(pAtZ(clamp(z, 0, CO.zMax))), CO.T, CO.B);
+  const colYofObs = l => clamp(yOf(l.p), CO.T, CO.B);                    // METAR bases: same pressure the skew-T triangle uses
 
   function drawColumn() {
-    const d = state.data, S = d.sounding, svg = $('#column'); svg.replaceChildren();
+    const d = state.data, S = d.sounding, svg = $('#column'); svg.replaceChildren(); setColGeom();
     const defs = el('defs', {}, svg), gr = el('linearGradient', { id: 'skyg', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
     el('stop', { offset: 0, 'stop-color': '#07152b' }, gr); el('stop', { offset: .6, 'stop-color': '#1f4c85' }, gr); el('stop', { offset: 1, 'stop-color': '#7fb0dd' }, gr);
     const cp = el('clipPath', { id: 'colclip' }, defs); el('rect', { x: CO.sx0, y: CO.T, width: CO.sx1 - CO.sx0, height: CO.B - CO.T }, cp);
     el('rect', { x: CO.sx0, y: CO.T, width: CO.sx1 - CO.sx0, height: CO.B - CO.T, fill: 'url(#skyg)' }, svg);
 
     // height axis + gridlines
-    for (const z of [0, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 14000]) {
+    for (const z of [0, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 14000].filter(z => z <= CO.zMax)) {
       el('path', { d: `M${CO.rx0} ${yz(z)}H${CO.sx1}`, stroke: P.grid }, svg);
       el('text', { x: CO.rx0 - 5, y: yz(z) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: P.text }, svg).textContent = z / 1000;
     }
@@ -436,14 +449,18 @@
     el('path', { d: `M${rx(90)} ${CO.T}V${CO.B}`, stroke: P.warn, 'stroke-dasharray': '4 3', 'stroke-opacity': .85 }, svg);
     el('text', { x: rx(90), y: CO.T - 5, 'text-anchor': 'middle', 'font-size': 9.5, fill: P.warn }, svg).textContent = '90';
     el('text', { x: (CO.rx0 + CO.rx1) / 2, y: CO.B + 16, 'text-anchor': 'middle', 'font-size': 10, fill: P.text }, svg).textContent = 'effective RH %';
-    const pts = []; S.rh_eff.forEach((v, i) => { if (v != null && S.z_agl[i] <= CO.zMax) pts.push([rx(v), yz(S.z_agl[i])]); });
+    const pts = []; S.rh_eff.forEach((v, i) => { if (v != null && S.z_agl[i] <= CO.zMax) pts.push([rx(v), yOf(S.p[i])]); });
     if (pts.length > 1) {
       el('path', { d: path(pts), fill: 'none', stroke: P.rhLine, 'stroke-width': 1.8 }, svg);
       layers().forEach((L, i) => { // highlight the profile inside each detected layer
-        const seg = []; S.rh_eff.forEach((v, j) => { if (v != null && S.z_agl[j] >= L.base_agl - 40 && S.z_agl[j] <= L.top_agl + 40) seg.push([rx(v), yz(S.z_agl[j])]); });
+        const seg = []; S.rh_eff.forEach((v, j) => { if (v != null && S.z_agl[j] >= L.base_agl - 40 && S.z_agl[j] <= L.top_agl + 40) seg.push([rx(v), yOf(S.p[j])]); });
         if (seg.length > 1) el('path', { d: path(seg), fill: 'none', stroke: famColor(L.family), 'stroke-width': state.hl === i ? 4 : 3, 'stroke-linecap': 'round' }, svg);
       });
     }
+
+    // base and top of every detected layer, at the very y the skew-T draws its band edges
+    layers().forEach(L => [L.p_base, L.p_top].forEach(pp => { if (pp != null && yOf(pp) >= CO.T && yOf(pp) <= CO.B)
+      el('path', { d: `M${CO.rx0} ${yOf(pp)}H${CO.sx1}`, stroke: famColor(L.family), 'stroke-width': 1, 'stroke-dasharray': '3 3', 'stroke-opacity': .6 }, svg); }));
 
     // temperature reference lines (0 and -20 C) from the sounding
     for (const [Tref, col] of [[0, '#9ecae1'], [-20, '#bcbddc']]) {
@@ -457,7 +474,7 @@
     el('circle', { cx: CO.sx1 - 26, cy: CO.T + 26, r: 9, fill: '#ffd966', 'fill-opacity': .95 }, svg);
     const ground = el('g', {}, svg);
     el('rect', { x: CO.rx0, y: CO.B, width: CO.sx1 - CO.rx0, height: CO.H - CO.B, fill: '#233a2a' }, ground);
-    el('path', { d: `M${CO.sx0} ${CO.B}q40 -14 80 0t80 0V${CO.B + 1}H${CO.sx0}Z`, fill: '#2f5a37' }, ground);
+    el('path', { d: `M${CO.rx0} ${CO.B}H${CO.sx1}`, stroke: '#7fb98a', 'stroke-width': 1.4 }, ground);   // surface line = the skew-T's ground line
     el('text', { x: CO.sx0 + 6, y: CO.B + 28, 'font-size': 10.5, fill: '#bcd9c2' }, ground).textContent = `${state.stn} ground (${Math.round(d.meta.station_elev_m)} m MSL)`;
 
     // clouds
@@ -497,11 +514,11 @@
 
     if (!pm) { // METAR cloud bases, right edge (12Z view only: the reports are from the sounding hour)
       const og = el('g', {}, svg), ot = obsTicks().filter(({ l }) => l.z_agl != null && l.z_agl <= CO.zMax);
-      ot.forEach(({ s: st, l }) => obsTick(og, CO.sx1 - 12, yz(Math.max(l.z_agl, 0)), st, l));
+      ot.forEach(({ s: st, l }) => obsTick(og, CO.sx1 - 12, colYofObs(l), st, l));
       const sel = ot.filter(({ s: st }) => state.obsSel === st.id).sort((a, b) => a.l.z_agl - b.l.z_agl);
       let lastY = 1e9;
       sel.reverse().forEach(({ s: st, l }) => { // label the selected station (stacked so labels never overlap)
-        let y = yz(Math.max(l.z_agl, 0)); if (lastY - y < 13) y = lastY - 13; lastY = y;
+        let y = colYofObs(l); if (lastY - y < 13) y = lastY - 13; lastY = y;
         const txt = `${st.icao} ${l.cover} ${Math.round(l.base_ft / 100) * 100} ft`;
         el('rect', { x: CO.sx1 - 20 - txt.length * 5.6, y: y - 9, width: txt.length * 5.6 + 8, height: 14, rx: 3, fill: '#0a0f14', 'fill-opacity': .85, stroke: '#fff', 'stroke-opacity': .7 }, og);
         el('text', { x: CO.sx1 - 16, y: y + 1.5, 'text-anchor': 'end', 'font-size': 9.5, fill: '#fff' }, og).textContent = txt;
@@ -510,8 +527,8 @@
     renderColCredits(usedPhotos);
     const obsN = !pm ? obsTicks().length : 0;
     $('#colNote').innerHTML = pm
-      ? `<b>Afternoon</b>, high ${Math.round(scen().tmax_f)}&deg;F: 12Z layers faded by persistence, plus heated-parcel cloud.`
-      : `<b>12Z snapshot</b>: detected layers.` + (obsN ? ` Triangles: METAR cloud bases (filled = in a layer).` : '');
+      ? `<b>Afternoon</b>, high ${Math.round(scen().tmax_f)}&deg;F: 12Z layers faded by persistence, plus heated-parcel cloud. Heights line up with the skew-T.`
+      : `<b>12Z snapshot</b>: detected layers, on the same height scale as the skew-T.` + (obsN ? ` Triangles: METAR cloud bases (filled = in a layer).` : '');
   }
 
   // ------------------------------------------------------------------ METAR / ASOS observations
@@ -638,7 +655,7 @@
   function photoBand(g, defs, it, n) {
     if (photoOk[it.id] === false) return false;
     const x0 = CO.sx0 + 2, x1 = CO.sx1 - 2, w = x1 - x0, mid = (it.yb + it.yt) / 2, h0 = Math.abs(it.yb - it.yt);
-    const hh = Math.max(h0 + 14, it.kind === 'deep' ? 90 : 54), y0 = mid - hh / 2;
+    const hh = Math.max(h0 + 10, it.kind === 'deep' ? 70 : 38), y0 = mid - hh / 2;
     const mk = el('mask', { id: 'pm' + n, maskUnits: 'userSpaceOnUse', x: x0 - 10, y: y0 - 10, width: w + 20, height: hh + 20 }, defs);
     const bl = el('filter', { id: 'pb' + n, x: '-30%', y: '-60%', width: '160%', height: '220%' }, defs);
     el('feGaussianBlur', { stdDeviation: Math.min(9, hh / 5) }, bl);

@@ -82,8 +82,11 @@ select { background: var(--panel2); color: var(--text); border: 1px solid var(--
 .badge.demo.on { visibility: visible; }
 
 /* ---------- main grid ---------- */
-.grid { display: grid; gap: .8rem; padding: .8rem 1.1rem; align-items: start;
-  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+.grid { display: grid; gap: .8rem; padding: .8rem 1.1rem; align-items: start; justify-content: center;
+  /* Both charts are drawn at the same scale (--u px per SVG unit) so they are exactly as tall and their heights line up:
+     skew-T viewBox 700x760, sky column 380x760; panel width = svg width + padding (.8rem x2) + border (1px x2). */
+  --u: clamp(.5px, calc((100vw - 24px - 2.2rem - .8rem - 3.2rem - 4px) / 1080), 1.2px);
+  grid-template-columns: calc(700 * var(--u) + 1.6rem + 2px) calc(380 * var(--u) + 1.6rem + 2px); }
 /* summary, afternoon-high slider, layers and indices sit under both charts, full width like the other sections */
 .p-below { display: flex; flex-direction: column; gap: .8rem; margin: 0 1.1rem .8rem; }
 .p-below .interp { height: auto; min-height: 7rem; gap: .6rem; }
@@ -191,13 +194,12 @@ dialog::backdrop { background: #000b; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
-  .grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, .85fr); }
   .below-grid { grid-template-columns: minmax(0, 1fr); }
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tbl-block .kv { grid-template-columns: 1fr auto 1fr auto; }
 }
 @media (max-width: 760px) {
-  .grid { grid-template-columns: minmax(0, 1fr); padding: .6rem; }
+  .grid { grid-template-columns: minmax(0, 1fr); padding: .6rem; justify-content: stretch; }
   .p-below { margin-left: .6rem; margin-right: .6rem; }
   .below-grid { grid-template-columns: minmax(0, 1fr); }
   .gallery, .lower { padding-left: .6rem; padding-right: .6rem; }
