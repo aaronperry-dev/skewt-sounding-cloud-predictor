@@ -55,7 +55,7 @@
     if (persist) { try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* ignore */ } }
   }
 
-  const state = { index: null, catalog: null, cat: {}, fam: {}, stn: null, run: null, data: null,
+  const state = { index: null, catalog: null, cat: {}, var: {}, vs: {}, fam: {}, stn: null, run: null, data: null,
                   k: 0, mode: 'am', sel: null, credits: {}, hl: null, obsSel: null };
 
   // ------------------------------------------------------------------ thermo (display only)
@@ -97,6 +97,7 @@
       const [index, catalog] = await Promise.all([getJSON('data/index.json'), getJSON('clouds.json')]);
       state.index = index; state.catalog = catalog;
       catalog.clouds.forEach(c => state.cat[c.id] = c);
+      (catalog.varieties || []).forEach(c => state.var[c.id] = c);
       state.fam = catalog.families;
       getJSON('data/cloud_credits.json').then(c => { state.credits = c; if (state.data) renderCards(); }).catch(() => {});
     } catch (e) { return fatal('Could not load data: ' + e.message); }
@@ -157,6 +158,27 @@
     let best = null, bw = -1;
     for (const g in L.genera) if (L.genera[g] > bw) { bw = L.genera[g]; best = g; }
     return best;
+  }
+  // ---- species / varieties / features (tags come from the back end; older archived records have none)
+  const NOTABLE = .4;                                      // at or above this a tag is named in labels ("possibly ...")
+  const LABEL_SKIP = new Set(['opacus', 'translucidus']);
+  const cap1 = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  const union = a => 1 - a.reduce((q, x) => q * (1 - clamp(x, 0, 1)), 1);
+  const tagsOf = (L, gid) => (L.tags || []).filter(t => t.genus === gid && !t.default);
+  function layerLabel(L) { const g = topGenus(L); return L.label || (state.cat[g] || {}).name || g; }
+  function labelAbbrs(tags) { return tags.filter(t => t.score >= NOTABLE && !LABEL_SKIP.has(t.id)).sort((a, b) => b.score - a.score).map(t => (state.var[t.id] || {}).abbr || t.id); }
+  function varStats() { // tag id -> { am[], pm[], amP, pmP, items[] } using the same AM / PM definitions as the genus cards
+    const d = state.data, pmS = d.scenarios[state.k], out = {};
+    const add = (t, a, p, where) => { const o = out[t.id] || (out[t.id] = { am: [], pm: [], items: [] }); if (a) o.am.push(a); if (p) o.pm.push(p); o.items.push(Object.assign({ t, p: Math.max(a, p) }, where)); };
+    layers().forEach((L, i) => (L.tags || []).forEach(t => {
+      if (t.default) return;
+      const wt = (L.genera[t.genus] || 0) * (L.prob || 0) * t.score; if (wt <= 0) return;
+      add(t, wt, wt * (L.persistence || 1), { z0: L.base_agl, z1: L.top_agl, i, gid: t.genus });
+    }));
+    const c = pmS.cloud;
+    if (c && c.tags) c.tags.forEach(t => { const e = pmS.genera[t.genus]; if (e) add(t, 0, e.p * t.score, { z0: c.base_agl, z1: c.top_agl, i: -1, gid: t.genus, conv: true }); });
+    for (const id in out) { out[id].amP = union(out[id].am); out[id].pmP = union(out[id].pm); out[id].items.sort((a, b) => b.p - a.p); }
+    return out;
   }
   function interp1(xs, ys, x) { // xs ascending
     if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
@@ -496,7 +518,7 @@
       const g = el('g', { class: 'cloud-g', tabindex: 0 }, cl);
       if (photoBand(g, defs, it, n)) usedPhotos.add(it.id);
       else glyph(g, it.kind, CO.sx0 + 4, CO.sx1 - 4, it.yb, it.yt, it.cover, it.op, 31 + n * 17);
-      const nm = state.cat[it.id].name;
+      const nm = it.L ? cap1(layerLabel(it.L)) : cap1((sc.genera[it.id] && sc.genera[it.id].label) || state.cat[it.id].name);
       el('title', {}, g).textContent = `${nm}: ${km(it.z0)}-${km(it.z1)} km AGL (${kft(it.z0)}-${kft(it.z1)} kft), likelihood ${pct(it.p)}`;
       g.addEventListener('click', () => { if (it.i >= 0) { state.hl = it.i; renderAll(true); } openDetail(it.id); });
       it.g = g;
@@ -506,7 +528,8 @@
     const lab = el('g', {}, svg); let last = 1e9;
     items.slice().sort((a, b) => ((a.yb + a.yt) / 2) - ((b.yb + b.yt) / 2)).reverse().forEach(it => {
       let y = (it.yb + it.yt) / 2; if (last - y < 15) y = last - 15; last = y;
-      const txt = `${state.cat[it.id].abbr} ${kft(it.z0)}-${kft(it.z1)} kft`;
+      const ab = labelAbbrs(it.L ? tagsOf(it.L, it.id) : ((sc.cloud && sc.cloud.tags) || []).filter(t => t.genus === it.id));
+      const txt = `${state.cat[it.id].abbr}${ab.length ? ' ' + ab.join('/') : ''} ${kft(it.z0)}-${kft(it.z1)} kft`;
       el('rect', { x: CO.sx0 + 4, y: y - 10, width: txt.length * 5.8 + 10, height: 15, rx: 3, fill: '#0a0f14', 'fill-opacity': .78, stroke: it.conv ? famColor('convective') : famColor(state.cat[it.id].family), 'stroke-opacity': .8 }, lab);
       el('text', { x: CO.sx0 + 9, y: y + 1.5, 'font-size': 10, fill: '#e8eef4' }, lab).textContent = txt;
     });
@@ -728,14 +751,56 @@
     const seen = seenIn(id); if (seen.length) shot.append(h('span', { class: 'seen', text: 'in METAR', title: 'Named in a nearby report: ' + seen.join(', ') }));
     const b = (cls, lab, v) => [h('span', { text: lab }), h('div', { class: 'bar ' + cls }, (() => { const i = h('i'); i.style.width = pct(v); return i; })()), h('em', { text: pct(v) })];
     const why = whyText(id).head;
+    const chips = ((state.vs || {}) && Object.keys(state.vs || {}).flatMap(tid => state.vs[tid].items.filter(it => it.gid === id && it.t.score >= NOTABLE && !LABEL_SKIP.has(tid)).map(it => ({ tid, sc: it.t.score }))))
+      .sort((a, b) => b.sc - a.sc).slice(0, 3).map(x => h('span', { class: 'ctag', title: `${state.var[x.tid].name}: ${Math.round(x.sc * 100)}% chance of this form if the cloud is present`, text: `${state.var[x.tid].name.toLowerCase()} ${Math.round(x.sc * 100)}%` }));
     const node = h('button', { class: 'card' + (Math.max(pa, pp) < .05 ? ' off' : '') + (state.sel === id ? ' sel' : ''), type: 'button', 'aria-label': `${c.name}, details`, onclick: () => openDetail(id) },
       shot,
       h('div', { class: 'cbody' },
         h('div', { class: 'cname' }, h('b', { text: c.name }), h('span', { text: c.abbr })),
         h('div', { class: 'bars' }, ...b('am', 'AM', pa), ...b('pm', 'PM', pp)),
         h('div', { class: 'calt', text: alt }),
+        chips.length ? h('div', { class: 'ctags' }, ...chips) : null,
         h('div', { class: 'cwhy', text: why })));
     return node;
+  }
+  // species / variety / feature cards ------------------------------------------------------------------
+  const VAR_MIN_PCT = 15;
+  const barRow = (cls, lab, v) => [h('span', { text: lab }), h('div', { class: 'bar ' + cls }, (() => { const i = h('i'); i.style.width = pct(v); return i; })()), h('em', { text: pct(v) })];
+  function renderVarieties() {
+    const box = $('#vcards'); if (!box) return;
+    const st = state.vs = varStats(), m = id => Math.max(st[id].amP, st[id].pmP);
+    const ids = Object.keys(st).filter(id => state.var[id]).sort((a, b) => m(b) - m(a));
+    const top = ids.filter(id => Math.round(m(id) * 100) >= VAR_MIN_PCT).slice(0, 6);
+    if (!top.length) { box.replaceChildren(h('div', { class: 'muted nocards', text: `No species, variety or feature reaches ${VAR_MIN_PCT}% in this analysis (or this record was archived without them).` })); return; }
+    box.replaceChildren(...top.map(id => vcard(id, st[id])));
+  }
+  function vcard(id, s) {
+    const c = state.var[id], fam = state.fam[c.kind] || {}, best = s.items[0];
+    const shot = h('div', { class: 'shot' }); attachPhoto(shot, c);
+    const fchip = h('span', { class: 'fam', text: fam.label || c.kind }); fchip.style.borderLeftColor = fam.color || '#999'; shot.append(fchip);
+    const on = best ? `${(state.cat[best.gid] || {}).name || best.gid} ${km(best.z0)}-${km(best.z1)} km AGL` : '';
+    return h('button', { class: 'card', type: 'button', 'aria-label': `${c.name}, details`, onclick: () => openVarDetail(id) },
+      shot,
+      h('div', { class: 'cbody' },
+        h('div', { class: 'cname' }, h('b', { text: c.name }), h('span', { text: c.abbr })),
+        h('div', { class: 'bars' }, ...barRow('am', 'AM', s.amP), ...barRow('pm', 'PM', s.pmP)),
+        h('div', { class: 'calt', text: on }),
+        h('div', { class: 'cwhy', text: best ? best.t.why : c.signal })));
+  }
+  function openVarDetail(id) {
+    const c = state.var[id], s = (state.vs || {})[id] || { items: [], amP: 0, pmP: 0 }, fam = state.fam[c.kind] || {};
+    const body = $('#detailBody'); body.replaceChildren();
+    const shot = h('div', { class: 'shot' }); attachPhoto(shot, c);
+    body.append(shot, h('h3', { text: `${c.name} (${c.abbr})` }),
+      h('p', { text: `${fam.label || c.kind}. Can occur with: ${c.genera.map(g => (state.cat[g] || {}).name || g).join(', ')}.` }),
+      h('h4', { text: 'What you would see' }), h('p', { text: c.look }),
+      h('h4', { text: 'What the sounding must show' }), h('p', { text: c.signal }),
+      h('h4', { text: `Likelihood here: 12Z ${pct(s.amP)} \u00B7 afternoon ${pct(s.pmP)}` }),
+      s.items.length ? h('ul', {}, ...s.items.map(it => h('li', { text: `${(state.cat[it.gid] || {}).name || it.gid} ${km(it.z0)}-${km(it.z1)} km AGL: ${Math.round(it.t.score * 100)}% if that cloud is present. ${it.t.why}` })))
+                     : h('p', { class: 'muted', text: 'Not indicated by this sounding.' }),
+      h('p', { class: 'muted', text: 'A heuristic reading of one profile (wind shear against stability, lapse rate, temperature), not validated against observations. Percentages are relative confidence.' }),
+      c.wmo ? h('p', {}, h('a', { href: c.wmo, target: '_blank', rel: 'noopener', text: 'Reference photos: WMO International Cloud Atlas \u2197' })) : null);
+    const dlg = $('#detail'); if (!dlg.open) dlg.showModal();
   }
 
   // Photo resolution: local file (downloaded by scripts/fetch_cloud_images.py) -> Wikipedia lead image -> drawn illustration
@@ -753,11 +818,17 @@
     const credit = h('span', { class: 'credit' }), img = h('img', { alt: c.name + ' cloud photo', loading: 'lazy' });
     const cr = state.credits[c.id];
     const fallbackGlyph = () => { img.remove(); box.prepend(glyphSVG(c.glyph)); credit.textContent = 'illustration'; };
+    let usedParent = false;
+    const toParent = () => {   // species / varieties without their own photo show an example of the first genus they occur in
+      const g = c.genera && state.cat[c.genera[0]];
+      if (!g || usedParent) return fallbackGlyph();
+      usedParent = true; img.addEventListener('error', fallbackGlyph, { once: true }); img.src = `img/clouds/${g.id}.jpg`; credit.textContent = `example: ${g.name.toLowerCase()}`;
+    };
     img.addEventListener('error', async function once() {
       img.removeEventListener('error', once);
       const w = await wikiImage(c.wiki);
-      if (w) { img.addEventListener('error', fallbackGlyph, { once: true }); img.src = w.src; credit.textContent = 'Photo via Wikipedia'; credit.title = w.page; }
-      else fallbackGlyph();
+      if (w) { img.addEventListener('error', toParent, { once: true }); img.src = w.src; credit.textContent = 'Photo via Wikipedia'; credit.title = w.page; }
+      else toParent();
     });
     img.addEventListener('load', () => { if (img.src.includes('img/clouds/') && cr) credit.textContent = `Photo: ${cr.author || 'Wikimedia Commons'} · ${cr.license || ''}`; });
     img.src = `img/clouds/${c.id}.jpg`;
@@ -806,10 +877,10 @@
       const gid = topGenus(L), c = state.cat[gid] || { name: gid };
       const dot = h('span', { class: 'dot' }); dot.style.background = famColor(L.family);
       const tr = h('tr', { class: state.hl === i ? 'sel' : '', onclick: () => { state.hl = state.hl === i ? null : i; renderAll(true); } },
-        h('td', {}, dot, c.name, L.capped_humid ? h('span', { class: 'muted', text: ' (under inversion)', title: 'Humid but below the 85% layer threshold, capped by an inversion; treated as a probable deck because radiosonde humidity often reads low in cloud.' }) : null), h('td', { text: `${km(L.base_agl)}-${km(L.top_agl)}` }),
+        h('td', {}, dot, cap1(L.label || c.name), L.capped_humid ? h('span', { class: 'muted', text: ' (under inversion)', title: 'Humid but below the 85% layer threshold, capped by an inversion; treated as a probable deck because radiosonde humidity often reads low in cloud.' }) : null), h('td', { text: `${km(L.base_agl)}-${km(L.top_agl)}` }),
         h('td', { text: `${L.t_base.toFixed(0)}/${L.t_top.toFixed(0)}` }), h('td', { text: L.t_mid < -5 ? `${L.rhw_peak}/${L.rhi_peak}%` : `${L.rhw_peak}%` }), h('td', { text: pct(L.prob) }), h('td', { text: pct(L.cover) }),
         h('td', { text: L.wind_kt == null ? '-' : `${Math.round(L.wind_dir)}°/${Math.round(L.wind_kt)}` }));
-      tr.title = L.reasons.join('\n'); return tr;
+      tr.title = L.reasons.concat((L.tags || []).filter(t => !t.default && t.score >= NOTABLE).map(t => `${t.id} (${Math.round(t.score * 100)}% if present): ${t.why}`)).join('\n'); return tr;
     }));
     if (!layers().length) body.append(h('tr', {}, h('td', { colspan: 7, text: 'No moist layers detected (dry column or humidity data missing).' })));
     t.replaceChildren(head, body);
@@ -826,7 +897,7 @@
   }
   function renderAll(light) {
     if (!state.data) return;
-    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); renderObs(); renderSat(); writeHash();
+    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); state.vs = varStats(); renderCards(); renderVarieties(); renderTables(); renderObs(); renderSat(); writeHash();
   }
 
   init();

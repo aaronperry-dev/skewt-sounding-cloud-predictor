@@ -12,6 +12,7 @@ from .layers import (classify_layer, contrail_potential, detect_layers, layer_co
 from .parcel import Env, parcel_analysis, scenario
 from .parse import Sounding
 from .rules import DEFAULT_RULES, GENERA, Rules, smoothstep
+from . import varieties as vr
 from . import verify
 
 SCHEMA_VERSION = 1
@@ -149,12 +150,12 @@ def _conv_genera(cloud, rules: Rules):
 
 
 def _headline(items, cover, prefix):
-    """items: list of (genus, prob, base, top)."""
+    """items: list of (genus, prob, base, top, label); label is the genus plus any likely species/varieties."""
     shown = [i for i in items if i[1] >= 0.35 and i[0] != "contrail"]
     shown.sort(key=lambda i: i[2])
     if not shown:
         return f"{prefix}{sky_label(cover).lower()}; no significant cloud layers expected."
-    parts = [("possible " if p < 0.6 else "") + f"{NAMES[g]} {_alt_range(b, t)} AGL" for g, p, b, t in shown[:4]]
+    parts = [("possible " if p < 0.6 else "") + f"{lab or NAMES[g]} {_alt_range(b, t)} AGL" for g, p, b, t, lab in shown[:4]]
     return f"{prefix}{sky_label(cover).lower()} - " + "; ".join(parts) + "."
 
 
@@ -173,10 +174,12 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
     layer_reasons: dict[str, list] = {gid: [] for gid in GENERA}     # one-line conclusions (cards)
     layer_detail: dict[str, list] = {gid: [] for gid in GENERA}      # full reasoning (detail dialog)
     layer_alts: dict[str, tuple] = {}
+    cls = []                                   # (raw layer, genus weights, probability, conditional cover) for the tag pass
     for L in layers_raw:
         fam, w, reasons = classify_layer(L, rules)
         pl = layer_probability(L, rules)
         cov = layer_cover(L, rules)
+        cls.append((L, w, pl, min(1.0, cov / pl) if pl > 0.05 else 0.0))
         pers = sum(w.get(k, 0.0) * rules.persistence.get(k, 0.8) for k in w)
         for gid, wt in w.items():
             by_genus_layers[gid].append((pl * wt, L))
@@ -185,7 +188,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
                 layer_detail[gid].extend(reasons)
             best = layer_alts.get(gid)
             if best is None or pl * wt > best[0]:
-                layer_alts[gid] = (pl * wt, L["base_agl"], L["top_agl"])
+                layer_alts[gid] = (pl * wt, L["base_agl"], L["top_agl"], len(layer_out))
         layer_out.append(dict(
             base_agl=_r(L["base_agl"], 0), top_agl=_r(L["top_agl"], 0), thick=_r(L["thick"], 0),
             p_base=_r(L["p_base"], 0), p_top=_r(L["p_top"], 0),
@@ -198,6 +201,26 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
             genera={k: _r(v, 2) for k, v in w.items()}, reasons=reasons,
             surface_based=L["surface_based"], capped_humid=bool(L.get("capped_humid")),
         ))
+
+    # ---- species, varieties and supplementary features (see varieties.py)
+    stab = vr.stability_profile(g, rules)
+    others = [(L, w, pl) for L, w, pl, _ in cls]
+    layer_label: dict[str, str] = {}
+    for i, (L, w, pl, cov_c) in enumerate(cls):
+        tags = vr.diagnose_layer(g, stab, L, w, cov_c, others, rules)
+        layer_out[i]["tags"] = tags
+        top_gid = max(w, key=w.get) if w else None
+        layer_out[i]["label"] = vr.phrase(NAMES[top_gid], tags, top_gid, rules) if top_gid else None
+        rng = _alt_range(L["base_agl"], L["top_agl"])
+        for gid, wt in w.items():
+            if wt < 0.25:
+                continue
+            for t in tags:
+                if t["genus"] == gid and not t["default"] and t["score"] >= rules.tag_possible:
+                    layer_detail[gid].append(f"{rng}: {vr.TAGS[t['id']][0]} ({t['score'] * 100:.0f}% if the cloud is present) - {t['why']}")
+            best = layer_alts.get(gid)
+            if best is not None and best[3] == i:
+                layer_label[gid] = vr.phrase(NAMES[gid], tags, gid, rules)
 
     layer_genus_p = {gid: _union([p for p, _ in lst]) for gid, lst in by_genus_layers.items()}
     c_prob, c_info = contrail_potential(g, rules)
@@ -248,6 +271,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
                     frac_ov = max(inter, 0.0) / max(cloud["top_agl"] - cloud["base_agl"], 100.0)
                     ov = max(ov, min(frac_ov, 1.0) * (L["prob"] or 0.0) * (L["persistence"] or 0.0))
             conv = {gid: v * (1.0 - ov) for gid, v in conv.items()}
+        ctags = vr.convective_tags(g, stab, cloud, conv, sc, rules) if (cloud and k > 0) else []
         if onset_k is None and cloud and cloud["prob"] >= 0.5 and not cloud["capped"]:
             onset_k = k
         # merge with layer clouds (afternoon persistence; morning uses k == 0 without persistence)
@@ -263,8 +287,14 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
             ent = dict(p=_r(p, 2), src=("both" if pl > 0.05 and pc > 0.05 else "conv" if pc > pl else "layer"))
             if pc >= pl and cloud:
                 ent["base"], ent["top"] = _r(cloud["base_agl"], 0), _r(cloud["top_agl"], 0)
+                lab = vr.phrase(NAMES[gid], ctags, gid, rules)
             elif gid in layer_alts:
                 ent["base"], ent["top"] = _r(layer_alts[gid][1], 0), _r(layer_alts[gid][2], 0)
+                lab = layer_label.get(gid)
+            else:
+                lab = None
+            if lab and lab != NAMES[gid]:
+                ent["label"] = lab
             genera[gid] = ent
         # sky cover
         cov_items = []
@@ -289,7 +319,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
         else:
             notes.append(f"Heated to {tm*9/5+32:.0f} F ({tm:.1f} C): thermals reach {_fmt_alt(sc['thermal_top_agl'])} AGL "
                          f"but the parcel never reaches its LCL / free convection -> no convective cloud (blue-sky thermals)")
-        items = [(gid, e["p"], e.get("base", 0.0) or 0.0, e.get("top", 0.0) or 0.0) for gid, e in genera.items()]
+        items = [(gid, e["p"], e.get("base", 0.0) or 0.0, e.get("top", 0.0) or 0.0, e.get("label")) for gid, e in genera.items()]
         prefix = "12Z snapshot: " if k == 0 else f"Afternoon (high ~{tm*9/5+32:.0f} F): "
         scen_out.append(dict(
             k=k, tmax_c=_r(tm, 2), tmax_f=_r(tm * 9 / 5 + 32, 0),
@@ -299,7 +329,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
             cloud=None if not cloud else dict(
                 base_agl=_r(cloud["base_agl"], 0), top_agl=_r(cloud["top_agl"], 0), top_t=_r(cloud["top_t"]),
                 depth=_r(cloud["depth"], 0), prob=_r(cloud["prob"], 2), cover=_r(cloud["cover"], 2),
-                capped=cloud["capped"]),
+                capped=cloud["capped"], tags=ctags),
             sky_cover=_r(cover, 2), sky_label=sky_label(cover), genera=genera, notes=notes,
             headline=_headline(items, cover, prefix),
             parcel_t=[_r(x) for x in tp[sel_idx]],
@@ -321,7 +351,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
         generated=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         station_elev_m=_r(snd.z[0], 0), n_levels=int(len(snd.p)), notes=snd.notes,
         tmax_c=_r(tmax_c, 1), tmax_f=_r(tmax_c * 9 / 5 + 32, 0), tmax_source=tmax_source, default_scenario=k_def,
-        cu_onset_k=onset_k,
+        cu_onset_k=onset_k, tags_rev=vr.TAGS_REV,
         cu_onset_f=None if onset_k is None else _r(t_sfc * 9 / 5 + 32 + onset_k, 0),
     )
     return jsonable(dict(

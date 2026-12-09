@@ -19,6 +19,18 @@
     "special": {
       "label": "Special",
       "color": "#969696"
+    },
+    "species": {
+      "label": "Species",
+      "color": "#8c6d31"
+    },
+    "variety": {
+      "label": "Variety",
+      "color": "#17a2b8"
+    },
+    "feature": {
+      "label": "Feature",
+      "color": "#c2185b"
     }
   },
   "clouds": [
@@ -200,6 +212,441 @@
       "signal": "Ice-supersaturated air colder than about -38 C between roughly 150 and 450 hPa.",
       "typical": "8 - 12 km",
       "wmo": "https://cloudatlas.wmo.int/en/cirrus-ci.html"
+    }
+  ],
+  "varieties": [
+    {
+      "id": "stratiformis",
+      "name": "Stratiformis",
+      "abbr": "str",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "sc",
+        "ac",
+        "cc"
+      ],
+      "glyph": "puffs",
+      "wiki": "Altocumulus stratiformis",
+      "wiki_alt": [
+        "Stratocumulus stratiformis"
+      ],
+      "look": "An extensive sheet or layer of cloud elements (cells, rolls) rather than isolated heaps.",
+      "signal": "The ordinary form of a stratocumuliform layer; assumed whenever nothing more specific is indicated.",
+      "typical": "with its genus",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "stratiformis"
+      ]
+    },
+    {
+      "id": "nebulosus",
+      "name": "Nebulosus",
+      "abbr": "neb",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "st",
+        "cs"
+      ],
+      "glyph": "sheet",
+      "wiki": "Stratus nebulosus",
+      "wiki_alt": [
+        "Cirrostratus nebulosus",
+        "Stratus cloud"
+      ],
+      "look": "A featureless, nebulous veil or layer with no distinct detail.",
+      "signal": "The ordinary form of stratus and cirrostratus.",
+      "typical": "with its genus",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "nebulosus"
+      ]
+    },
+    {
+      "id": "floccus",
+      "name": "Floccus",
+      "abbr": "flo",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "ac",
+        "cc"
+      ],
+      "glyph": "turrets",
+      "wiki": "Altocumulus floccus",
+      "wiki_alt": [
+        "Cloud species"
+      ],
+      "look": "Small ragged tufts, often with fall streaks (virga) trailing from their bases.",
+      "signal": "A thin mid-level layer that is weakly unstable, over drier air so any falling ice or water evaporates.",
+      "typical": "2 - 6 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "floccus"
+      ]
+    },
+    {
+      "id": "lenticularis",
+      "name": "Lenticularis",
+      "abbr": "len",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "sc",
+        "ac",
+        "cc"
+      ],
+      "glyph": "puffs",
+      "wiki": "Lenticular cloud",
+      "wiki_alt": [
+        "Altocumulus lenticularis"
+      ],
+      "look": "Smooth lens or almond shapes that hold their place in the sky while the wind blows through them.",
+      "signal": "A thin stable layer in strong flow; needs mountains (or another strong trigger) upwind to make a standing wave. The sounding can only say conditions allow it.",
+      "typical": "2 - 10 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "lenticular"
+      ]
+    },
+    {
+      "id": "fibratus",
+      "name": "Fibratus",
+      "abbr": "fib",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "ci",
+        "cs"
+      ],
+      "glyph": "wisps",
+      "wiki": "Cirrus fibratus",
+      "wiki_alt": [
+        "Cirrostratus fibratus"
+      ],
+      "look": "Fine, nearly straight or gently curved filaments without hooks or tufts; in cirrostratus, a fibrous veil.",
+      "signal": "The ordinary form of cirrus; for cirrostratus, drawn out by very strong flow aloft.",
+      "typical": "6 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "fibratus",
+        "filosus"
+      ]
+    },
+    {
+      "id": "uncinus",
+      "name": "Uncinus",
+      "abbr": "unc",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "ci"
+      ],
+      "glyph": "wisps",
+      "wiki": "Cirrus uncinus",
+      "wiki_alt": [
+        "Cirrus cloud"
+      ],
+      "look": "Mares' tails: filaments with hooked or comma-shaped heads trailing fall streaks.",
+      "signal": "Strong wind shear through a thin ice layer bends the fall streaks into hooks.",
+      "typical": "7 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "uncinus",
+        "mare"
+      ]
+    },
+    {
+      "id": "spissatus",
+      "name": "Spissatus",
+      "abbr": "spi",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "ci"
+      ],
+      "glyph": "sheet-high",
+      "wiki": "Cirrus cloud",
+      "wiki_alt": [
+        "Cirrus spissatus"
+      ],
+      "look": "Dense cirrus that looks grey toward the sun; often thunderstorm anvil remains.",
+      "signal": "A thick ice-saturated layer, deeper than ordinary cirrus.",
+      "typical": "7 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "spissatus"
+      ]
+    },
+    {
+      "id": "calvus",
+      "name": "Calvus",
+      "abbr": "cal",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "cb"
+      ],
+      "glyph": "cb",
+      "wiki": "Cumulonimbus cloud",
+      "wiki_alt": [
+        "Cumulonimbus calvus"
+      ],
+      "look": "A cumulonimbus whose top is still lumpy and cauliflower-like, with no fibrous crown yet.",
+      "signal": "Tower top still warmer than about -25 C, so mostly liquid.",
+      "typical": "0.5 - 10 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "calvus"
+      ]
+    },
+    {
+      "id": "capillatus",
+      "name": "Capillatus",
+      "abbr": "cap",
+      "family": "species",
+      "kind": "species",
+      "genera": [
+        "cb"
+      ],
+      "glyph": "cb",
+      "wiki": "Cumulonimbus cloud",
+      "wiki_alt": [
+        "Cumulonimbus capillatus"
+      ],
+      "look": "A cumulonimbus whose top has turned fibrous or striated (glaciated), often spreading into an anvil.",
+      "signal": "Tower top colder than about -35 C, where cloud droplets have frozen.",
+      "typical": "0.5 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "capillatus"
+      ]
+    },
+    {
+      "id": "undulatus",
+      "name": "Undulatus",
+      "abbr": "und",
+      "family": "variety",
+      "kind": "variety",
+      "genera": [
+        "st",
+        "sc",
+        "ac",
+        "as",
+        "cc"
+      ],
+      "glyph": "sheet",
+      "wiki": "Altocumulus undulatus cloud",
+      "wiki_alt": [
+        "Altocumulus stratiformis",
+        "Cirrocumulus cloud"
+      ],
+      "look": "A layer or patch showing regular waves or ripples, like corrugations or ocean swell seen from below.",
+      "signal": "Wind shear across a stable layer: Richardson number below about 1 (wind change large compared with stability) near the layer. Waves are a stable-layer, shear-driven pattern.",
+      "typical": "2 - 10 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "undulatus"
+      ]
+    },
+    {
+      "id": "radiatus",
+      "name": "Radiatus",
+      "abbr": "rad",
+      "family": "variety",
+      "kind": "variety",
+      "genera": [
+        "sc",
+        "cu_hum",
+        "cu_med"
+      ],
+      "glyph": "puffs",
+      "wiki": "Cloud street",
+      "wiki_alt": [
+        "Horizontal convective rolls",
+        "Stratocumulus cloud"
+      ],
+      "look": "Parallel bands or streets of cloud that seem to converge toward the horizon (perspective).",
+      "signal": "A steady wind (about 10 kt or more) with little direction change through a capped, mixed boundary layer: convection organises into rolls along the wind.",
+      "typical": "0.3 - 3 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "radiatus",
+        "street",
+        "roll"
+      ]
+    },
+    {
+      "id": "opacus",
+      "name": "Opacus",
+      "abbr": "opa",
+      "family": "variety",
+      "kind": "variety",
+      "genera": [
+        "st",
+        "sc",
+        "ac",
+        "as"
+      ],
+      "glyph": "sheet",
+      "wiki": "Altostratus cloud",
+      "wiki_alt": [
+        "Stratocumulus cloud"
+      ],
+      "look": "Thick enough to hide the sun or moon completely over most of the layer.",
+      "signal": "A thick saturated layer expected to cover most of the sky. This is the ordinary case, so it is kept in the detail text but not shown as a card.",
+      "typical": "with its genus",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "photo": false
+    },
+    {
+      "id": "translucidus",
+      "name": "Translucidus",
+      "abbr": "tra",
+      "family": "variety",
+      "kind": "variety",
+      "genera": [
+        "st",
+        "sc",
+        "ac",
+        "as"
+      ],
+      "glyph": "sheet",
+      "wiki": "Altostratus cloud",
+      "wiki_alt": [
+        "Altocumulus cloud"
+      ],
+      "look": "Thin enough that the sun or moon shows through, at least dimly.",
+      "signal": "A thin saturated layer with high expected cover.",
+      "typical": "with its genus",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "translucidus"
+      ]
+    },
+    {
+      "id": "virga",
+      "name": "Virga",
+      "abbr": "vir",
+      "family": "feature",
+      "kind": "feature",
+      "genera": [
+        "as",
+        "ac",
+        "acc"
+      ],
+      "glyph": "wisps",
+      "wiki": "Virga",
+      "wiki_alt": [
+        "Altocumulus floccus"
+      ],
+      "look": "Streaks of rain, snow or ice falling from the base that fade out before reaching the ground.",
+      "signal": "A thick enough, cold enough mid-level layer over a dry layer below its base.",
+      "typical": "2 - 6 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "virga"
+      ]
+    },
+    {
+      "id": "pannus",
+      "name": "Pannus",
+      "abbr": "pan",
+      "family": "feature",
+      "kind": "feature",
+      "genera": [
+        "st",
+        "sc"
+      ],
+      "glyph": "deep",
+      "wiki": "Fractus cloud",
+      "wiki_alt": [
+        "Nimbostratus cloud"
+      ],
+      "look": "Ragged, shapeless shreds of low cloud drifting beneath a rain-bearing layer.",
+      "signal": "A thin low layer under deep nimbostratus or altostratus, in air moistened by the falling precipitation.",
+      "typical": "0.1 - 1.5 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "pannus",
+        "fractus",
+        "scud"
+      ]
+    },
+    {
+      "id": "incus",
+      "name": "Incus",
+      "abbr": "inc",
+      "family": "feature",
+      "kind": "feature",
+      "genera": [
+        "cb"
+      ],
+      "glyph": "cb",
+      "wiki": "Anvil cloud",
+      "wiki_alt": [
+        "Cumulonimbus incus"
+      ],
+      "look": "The flat, spreading anvil top of a mature thunderstorm.",
+      "signal": "A glaciated tower (top colder than about -35 C) with enough CAPE to reach the stable layer aloft.",
+      "typical": "8 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "incus",
+        "anvil"
+      ]
+    },
+    {
+      "id": "pileus",
+      "name": "Pileus",
+      "abbr": "pil",
+      "family": "feature",
+      "kind": "feature",
+      "genera": [
+        "cg",
+        "cb"
+      ],
+      "glyph": "cu-tall",
+      "wiki": "Pileus (meteorology)",
+      "wiki_alt": [
+        "Pileus cloud",
+        "Cumulus congestus cloud"
+      ],
+      "look": "A thin, smooth cap or scarf of cloud over the top of a fast-rising tower.",
+      "signal": "Near-saturated air just above the top of a growing cumulus congestus or cumulonimbus.",
+      "typical": "3 - 9 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "pileus"
+      ]
+    },
+    {
+      "id": "fluctus",
+      "name": "Fluctus",
+      "abbr": "flu",
+      "family": "feature",
+      "kind": "feature",
+      "genera": [
+        "st",
+        "sc",
+        "ac",
+        "ci"
+      ],
+      "glyph": "sheet",
+      "wiki": "Kelvin-Helmholtz instability",
+      "wiki_alt": [
+        "Kelvin–Helmholtz instability"
+      ],
+      "look": "Breaking-wave billows along the top of a layer, like a row of surf curls; short-lived.",
+      "signal": "Very low Richardson number (below about 0.25): shear is strong enough to roll the layer's top over.",
+      "typical": "2 - 10 km",
+      "wmo": "https://cloudatlas.wmo.int/en/home.html",
+      "match": [
+        "fluctus",
+        "kelvin",
+        "billow"
+      ]
     }
   ]
 }

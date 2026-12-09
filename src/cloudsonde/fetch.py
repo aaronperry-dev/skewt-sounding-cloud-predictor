@@ -25,7 +25,10 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import numpy as np
+
 from . import goes, metar, nws, verify
+from . import varieties as vr
 from .analyze import analyze
 from .parse import Sounding, SoundingParseError, parse_iem_json, parse_spc_text
 
@@ -307,6 +310,43 @@ def backfill_sat(out: pathlib.Path, config: dict) -> int:
     return n
 
 
+def _sounding_from_record(rec: dict) -> Sounding:
+    """Rebuild a Sounding from the arrays stored in an archived record (p >= 100 hPa, rounded)."""
+    S, m = rec["sounding"], rec["meta"]
+    f = lambda a: np.array([np.nan if x is None else x for x in a], dtype=float)
+    return Sounding(m["station"], datetime.fromisoformat(m["valid"].replace("Z", "+00:00")), f(S["p"]),
+                    f(S["z_agl"]) + float(m["station_elev_m"]), f(S["t"]), f(S["td"]), f(S["wdir"]), f(S["wspd"]), m.get("source") or "iem")
+
+
+def reanalyze_record(rec: dict) -> dict:
+    """Re-run the analysis on the sounding stored in a record, keeping its observations, satellite block and
+    forecast high. Used to add fields that newer versions of the analysis produce (species/varieties)."""
+    m = rec["meta"]
+    new = analyze(_sounding_from_record(rec), dict(name=m.get("name"), lat=m.get("lat"), lon=m.get("lon"), source_url=m.get("source_url")),
+                  tmax_c=m.get("tmax_c"), tmax_source=m.get("tmax_source"), synthetic=bool(m.get("synthetic")), obs=rec.get("obs"))
+    new["meta"]["generated"] = m.get("generated") or new["meta"]["generated"]
+    new["meta"]["reanalyzed"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    if rec.get("sat") is not None:
+        new["sat"] = rec["sat"]
+    return new
+
+
+def backfill_tags(out: pathlib.Path) -> int:
+    """Re-analyse archived records written before species/varieties existed (meta.tags_rev missing or older)."""
+    n = 0
+    for path in sorted((out / "runs").glob("*/*.json")):
+        try:
+            rec = json.loads(path.read_text())
+            if (rec.get("meta") or {}).get("tags_rev", 0) >= vr.TAGS_REV or "sounding" not in rec:
+                continue
+            write_record(out, path.parent.name, path.stem, reanalyze_record(rec))
+            n += 1
+            log.info("%s %s: species/variety tags added", path.parent.name, path.stem)
+        except Exception as exc:                                  # noqa: BLE001
+            log.warning("%s: tag backfill skipped: %s", path, exc)
+    return n
+
+
 # ------------------------------------------------------------------ CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -409,6 +449,7 @@ def main(argv=None) -> int:
         log.info("%s: wrote %s%s", stn, path, f" ({len(obs['stations'])} METAR stations)" if obs else "")
         time.sleep(1.0)      # be polite
 
+    backfill_tags(out)
     if use_sat:
         backfill_sat(out, config)
     removed = prune(out, int(config.get("retention_runs", 30)))

@@ -134,6 +134,14 @@
   <div class="cards" id="cards" aria-live="polite"></div>
 </section>
 
+<section class="gallery" aria-label="Predicted species, varieties and features">
+  <div class="gal-head">
+    <h2>Species, varieties and features</h2>
+    <span class="muted fine">The finer WMO names: what shape (species), arrangement (variety) or extra feature a cloud may show, such as undulatus waves, virga or an anvil. Shown when at least 15% likely; the percentage on a card combines the chance of the cloud with the chance of that form. Heuristic, not validated.</span>
+  </div>
+  <div class="cards" id="vcards" aria-live="polite"></div>
+</section>
+
 <section class="lower">
   <div class="panel p-how">
     <h2>How it works</h2>
@@ -146,6 +154,7 @@
         <li>Each layer is typed from its height, temperature, thickness, the lapse rate inside it compared with the moist-adiabatic rate, a capping inversion above it, and mixing below it.</li>
         <li>For daytime cumulus a <b>mixed-layer parcel</b> is heated to the chosen afternoon high and lifted. Cumulus form when the thermal top is above the parcel's LCL; depth, top temperature and CAPE give humilis / mediocris / congestus / cumulonimbus.</li>
         <li>Layer clouds are assumed to persist into the afternoon by a fixed factor per type (fog mostly burns off, stratus thins).</li>
+        <li><b>Species, varieties and features</b> are scored per layer from the same profile. <i>Undulatus</i> and <i>fluctus</i> (Kelvin-Helmholtz billows) come from the Richardson number, wind shear against stability over a ~400 m span, taken in stably stratified air only (moist-neutral cloud interiors are skipped); <i>lenticularis</i> and <i>uncinus</i> from wind speed and shear; <i>floccus</i>, <i>virga</i> and <i>pannus</i> from lapse rate, thickness and the air below the base; <i>radiatus</i> from a steady wind through a capped, mixed boundary layer; <i>capillatus</i>, <i>incus</i> and <i>pileus</i> from the heated parcel's top temperature, CAPE and the air above it. Scores are likelihoods given that the cloud exists, capped well below 100%.</li>
       </ol>
       <p><b>Limits.</b> This is a rules-of-thumb reading of one profile, not a forecast model. It cannot see vertical motion, fronts arriving later, terrain or lake effects, and radiosonde humidity is least reliable when cold. The balloon also drifts downwind. Thresholds live in <code>src/cloudsonde/rules.py</code>.</p>
     </details>

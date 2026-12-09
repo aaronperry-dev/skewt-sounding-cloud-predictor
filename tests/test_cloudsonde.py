@@ -139,6 +139,16 @@ def test_catalog_matches_genera():
     assert [c["id"] for c in cat["clouds"]] == GENERA
 
 
+def test_catalog_varieties_match_the_code():
+    from cloudsonde.varieties import TAGS
+    cat = json.loads((ROOT / "docs" / "clouds.json").read_text())
+    assert {v["id"] for v in cat["varieties"]} == set(TAGS)
+    for v in cat["varieties"]:
+        name, kind, abbr, genera = TAGS[v["id"]]
+        assert (v["kind"], v["abbr"], set(v["genera"])) == (kind, abbr, set(genera)), v["id"]
+        assert v["kind"] in cat["families"] and set(v["genera"]) <= set(GENERA)
+
+
 # ---------------------------------------------------------------- fetch helpers
 def test_resolve_run_time():
     before = datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)
@@ -457,3 +467,135 @@ def test_sat_miss_is_retried_until_the_give_up_time(monkeypatch, winter):
     assert not fetch.refresh_sat_in_record(rec, {}, now=datetime(2026, 12, 9, 13, 0, tzinfo=timezone.utc))   # data lag: try again later
     assert fetch.refresh_sat_in_record(rec, {}, now=datetime(2026, 12, 9, 23, 0, tzinfo=timezone.utc))       # long past: record the miss
     assert rec["sat"]["am"] is None and rec["sat"]["pm"] is None
+
+
+# ---------------------------------------------------------------- species, varieties, features
+def _snd(rh_layers, t_nodes, wind, rh_bg=30.0, top=14000.0, dz=100.0):
+    """Synthetic profile: RH slabs [(z0, z1, rh)], temperature nodes [(z, T)], wind(z) -> (dir, kt)."""
+    from cloudsonde.parse import Sounding
+    z = np.arange(0.0, top + 1.0, dz)
+    t = np.interp(z, [a for a, _ in t_nodes], [b for _, b in t_nodes])
+    rh = np.full_like(z, rh_bg)
+    for z0, z1, v in rh_layers:
+        rh[(z >= z0) & (z <= z1)] = v
+    e = rh / 100.0 * 6.1094 * np.exp(17.625 * t / (243.04 + t))
+    ln = np.log(e / 6.1094)
+    td = 243.04 * ln / (17.625 - ln)
+    w = np.array([wind(float(x)) for x in z])
+    return Sounding("TST", datetime(2026, 12, 9, 12, tzinfo=timezone.utc), 1000.0 * np.exp(-z / 7600.0), z + 100.0, t, td, w[:, 0], w[:, 1], "test")
+
+
+def _tags(snd, genus, lo=0.0, hi=1e9):
+    """{tag id: score} for the layer overlapping [lo, hi] m AGL whose dominant genus is ``genus``."""
+    rec = analyze(snd, dict(lat=44.0, lon=-70.0))
+    for L in rec["layers"]:
+        if L["base_agl"] <= hi and L["top_agl"] >= lo and max(L["genera"], key=L["genera"].get) == genus:
+            return {t["id"]: t["score"] for t in L["tags"] if not t["default"]}, L, rec
+    raise AssertionError(f"no {genus} layer in {[(L['base_agl'], L['top_agl'], L['genera']) for L in rec['layers']]}")
+
+
+_COLD = [(0, 0.0), (4000, -16.0), (6500, -32.0), (14000, -60.0)]          # stable, but close to moist-adiabatic, through the 5-6.5 km layer
+
+
+def test_undulatus_needs_shear_across_stable_air():
+    sheared = lambda z: (260.0, float(np.interp(z, [4500, 6500], [40.0, 100.0])))
+    steady = lambda z: (260.0, 60.0)
+    tags, L, _ = _tags(_snd([(5000, 6500, 97.0)], _COLD, sheared), "as", 4000, 7000)
+    assert tags.get("undulatus", 0) >= 0.4
+    assert "Richardson" in next(t["why"] for t in L["tags"] if t["id"] == "undulatus")
+    tags2, L2, _ = _tags(_snd([(5000, 6500, 97.0)], _COLD, steady), "as", 4000, 7000)
+    assert tags2.get("undulatus", 0) < 0.25
+    assert "undulatus" in L["label"] and "undulatus" not in (L2["label"] or "")
+
+
+def test_lenticularis_needs_strong_flow_and_is_never_better_than_possible():
+    t = [(0, 0.0), (3000, -12.0), (3500, -14.0), (14000, -60.0)]
+    tags, _, _ = _tags(_snd([(3000, 3400, 98.0)], t, lambda z: (270.0, 55.0)), "ac", 2500, 4000)
+    assert 0.25 <= tags.get("lenticularis", 0) <= 0.5
+    calm, _, _ = _tags(_snd([(3000, 3400, 98.0)], t, lambda z: (270.0, 8.0)), "ac", 2500, 4000)
+    assert "lenticularis" not in calm
+
+
+def test_virga_needs_dry_air_below_the_base():
+    t = [(0, 3.0), (5000, -28.0), (14000, -60.0)]
+    wind = lambda z: (250.0, 20.0)
+    dry, _, _ = _tags(_snd([(5000, 6500, 97.0)], t, wind, rh_bg=30.0), "as", 4500, 7000)
+    humid, _, _ = _tags(_snd([(4000, 4950, 77.0), (5000, 6500, 97.0)], t, wind, rh_bg=30.0), "as", 4500, 7000)   # humid (but sub-85%) air under the base
+    assert dry.get("virga", 0) >= 0.5 and humid.get("virga", 0) < 0.25
+
+
+def test_radiatus_needs_steady_wind_through_a_capped_mixed_layer():
+    t = [(0, 8.0), (1000, -1.5), (1400, -3.5), (1700, 0.5), (3000, -8.0), (14000, -60.0)]   # dry-adiabatic to 1 km, cloud, then a +4 C inversion
+    steady = lambda z: (280.0, 22.0)
+    veering = lambda z: (float(np.interp(z, [0, 1400], [200.0, 320.0])), 6.0)
+    tags, _, _ = _tags(_snd([(1000, 1400, 97.0)], t, steady), "sc", 900, 1500)
+    assert tags.get("radiatus", 0) >= 0.4
+    weak, _, _ = _tags(_snd([(1000, 1400, 97.0)], t, veering), "sc", 900, 1500)
+    assert weak.get("radiatus", 0) < 0.25
+
+
+@pytest.mark.parametrize("fx", ["winter", "summer"])
+def test_tags_are_well_formed(fx, request):
+    from cloudsonde.varieties import TAGS
+    r = analyze(request.getfixturevalue(fx), {"name": "x"}, tmax_c=12.0, tmax_source="test", synthetic=True)
+    assert r["meta"]["tags_rev"] >= 1
+    seen = list(r["layers"]) + [sc["cloud"] for sc in r["scenarios"] if sc["cloud"]]
+    for item in seen:
+        species = {}
+        for t in item["tags"]:
+            name, kind, abbr, genera = TAGS[t["id"]]
+            assert t["kind"] == kind and t["genus"] in genera and 0.0 <= t["score"] <= 1.0 and t["why"]
+            if kind == "species":
+                species.setdefault(t["genus"], []).append(t["id"])
+        assert all(len(v) == 1 for v in species.values()), species          # one species per genus
+    json.dumps(r, allow_nan=False)
+
+
+def test_label_names_likely_forms_and_hedges_possible_ones():
+    from cloudsonde.rules import DEFAULT_RULES as R
+    from cloudsonde.varieties import phrase
+    tags = [dict(id="undulatus", kind="variety", genus="as", score=0.7, default=False, why=""),
+            dict(id="virga", kind="feature", genus="as", score=0.65, default=False, why=""),
+            dict(id="fluctus", kind="feature", genus="as", score=0.45, default=False, why=""),
+            dict(id="opacus", kind="variety", genus="as", score=0.9, default=True, why=""),
+            dict(id="translucidus", kind="variety", genus="as", score=0.9, default=False, why="")]
+    assert phrase("altostratus", tags, "as", R) == "altostratus undulatus with virga (possibly fluctus)"
+    assert phrase("altostratus", [], "as", R) == "altostratus"
+
+
+def test_convective_tags_follow_glaciation_and_cape():
+    from cloudsonde.rules import DEFAULT_RULES as R
+    from cloudsonde.varieties import convective_tags, stability_profile
+    from cloudsonde.layers import regular_grid
+    snd = _snd([], [(0, 20.0), (14000, -60.0)], lambda z: (270.0, 12.0))
+    g = regular_grid(snd, R)
+    stab = stability_profile(g, R)
+    base = dict(base_agl=1500.0, top_agl=11000.0, depth=9500.0, prob=0.9, cape=2500.0, top_t=-45.0)
+    ids = {t["id"] for t in convective_tags(g, stab, base, dict(cb=0.8), dict(thermal_top_agl=2000.0), R)}
+    assert {"capillatus", "incus"} <= ids
+    young = dict(base, top_t=-12.0, cape=80.0, top_agl=6000.0)
+    ids2 = {t["id"] for t in convective_tags(g, stab, young, dict(cb=0.8), dict(thermal_top_agl=2000.0), R)}
+    assert "calvus" in ids2 and "incus" not in ids2 and "capillatus" not in ids2
+
+
+def test_photo_fetcher_only_takes_files_named_for_the_variety(tmp_path):
+    m = _load_fci()
+    assert m.wanted({"id": "x"}, "Anything.jpg")
+    c = {"id": "undulatus", "match": ["undulatus"]}
+    assert m.wanted(c, "Altocumulus_undulatus_over_Berlin.jpg") and not m.wanted(c, "Altocumulus stratiformis.jpg")
+
+
+def test_old_records_get_tags_backfilled_with_obs_kept(tmp_path, winter):
+    from cloudsonde.fetch import backfill_tags
+    rec = analyze(winter, dict(name="Gray", lat=43.89, lon=-70.25), tmax_c=5.0, tmax_source="NWS test")
+    rec["obs"] = {"stations": [], "summary": {"n": 0}}
+    old = json.loads(json.dumps(rec))
+    old["meta"].pop("tags_rev")
+    for L in old["layers"]:
+        L.pop("tags"), L.pop("label")
+    write_record(tmp_path, "2026120912", "GYX", old)
+    assert backfill_tags(tmp_path) == 1
+    new = json.loads((tmp_path / "runs" / "2026120912" / "GYX.json").read_text())
+    assert new["meta"]["tags_rev"] >= 1 and new["meta"]["tmax_source"] == "NWS test" and "reanalyzed" in new["meta"]
+    assert all("tags" in L for L in new["layers"]) and len(new["layers"]) == len(rec["layers"])
+    assert backfill_tags(tmp_path) == 0                      # idempotent

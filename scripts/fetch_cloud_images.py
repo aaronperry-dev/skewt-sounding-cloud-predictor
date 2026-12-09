@@ -80,9 +80,30 @@ def file_meta(session, filename):
                 page=info.get("descriptionurl"), title=filename), info.get("thumburl")
 
 
+def wanted(cloud, filename: str) -> bool:
+    """Species/varieties/features list ``match`` words their photo file names must contain (e.g. "undulatus"),
+    so a variety never gets a random lead image of its genus; the page then shows its genus photo instead."""
+    words = [w.lower() for w in cloud.get("match", [])]
+    return not words or any(w in filename.lower() for w in words)
+
+
 def fetch_one(session, cloud, dest: pathlib.Path):
     """Return the credit dict for the first usable candidate (and write the JPEG), or None."""
-    for filename in candidates(session, cloud["wiki"]):
+    seen = set()
+    names = []
+    for title in [cloud["wiki"], *cloud.get("wiki_alt", [])]:
+        try:
+            cands = candidates(session, title)
+        except Exception as exc:                                # noqa: BLE001
+            print(f"  {cloud['id']}: {title}: {exc}")
+            continue
+        for n in cands:
+            if n not in seen:
+                seen.add(n)
+                names.append(n)
+    for filename in names:
+        if not wanted(cloud, filename):
+            continue
         meta, thumb = file_meta(session, filename)
         if not thumb or not license_ok(meta["license"]):
             print(f"  {cloud['id']}: skip {filename} (licence '{meta['license']}')")
@@ -105,7 +126,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
-    catalog = json.loads((ROOT / "docs" / "clouds.json").read_text())["clouds"]
+    cat = json.loads((ROOT / "docs" / "clouds.json").read_text())
+    catalog = [c for c in cat["clouds"] + cat.get("varieties", []) if c.get("photo", True)]
     out_dir = ROOT / "docs" / "img" / "clouds"
     out_dir.mkdir(parents=True, exist_ok=True)
     cred_path = ROOT / "docs" / "data" / "cloud_credits.json"

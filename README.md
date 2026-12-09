@@ -94,3 +94,40 @@ Each record also carries a `sat` block built from NOAA's public GOES-East ABI Le
 - A satellite sees only the top of the highest cloud, so it cannot confirm or deny layers beneath it, and heights of thin or low cloud can be off by 1 km or more. Treat band differences as hints and cover differences as the firmer signal.
 - Needs `h5py` (in `requirements.txt`). Everything fails soft: with no satellite data the panel says so and nothing else changes.
 - `PYTHONPATH=src python scripts/evaluate.py --start 20261110 --end 20261209 --sat --no-metar` scores every rule set against the satellite over a date range (the afternoon prediction uses the profile's default high, not an NWS forecast).
+
+## Species, varieties and features
+
+Beyond the genus (stratocumulus, altostratus ...), each detected layer is scored for the finer WMO names
+(`src/cloudsonde/varieties.py`; thresholds in `rules.py`):
+
+| Form | Kind | Evidence used |
+|---|---|---|
+| undulatus | variety | Richardson number (shear against stability, ~400 m span) in stably stratified air; strongest for ac / as / cc |
+| fluctus (Kelvin-Helmholtz billows) | feature | same, but Ri below ~0.25 |
+| lenticularis | species | thin stable layer in strong flow; **needs terrain**, so it is never better than "possible" |
+| floccus | species | weakly unstable thin mid layer over drier air |
+| uncinus / fibratus / spissatus | species | shear in a cirrus layer / strong flow in cirrostratus / thick ice layer |
+| radiatus (cloud streets) | variety | steady wind with little direction change through a capped, mixed boundary layer |
+| opacus / translucidus | variety | layer thickness and expected cover (opacus is the ordinary case and is not shown) |
+| virga | feature | thick, cold mid layer over drier air below its base |
+| pannus | feature | thin low cloud under a deep nimbostratus / altostratus layer |
+| calvus / capillatus, incus, pileus | species / feature | heated-parcel cloud top temperature, CAPE, moist air above the tower |
+
+Each tag carries a score (0-1) that means *the chance of this form if the cloud is there*, capped well below 1,
+because a radiosonde is one thin line through the atmosphere. 60% and up is named outright in labels, 40-60% as
+"possibly". The page shows forms that reach 15% (combined with the chance of the cloud) as cards, in the sky
+column labels (`AS und`, `SC rad`) and in the layer table.
+
+**Honest status:** these are physically motivated rules, **not validated** against observations; the satellite
+check cannot see wave patterns or streets. An early version flagged undulatus on over 80% of altostratus layers, so
+the thresholds were tightened until, over 30 days (Nov-Dec 2026) of GYX / CAR / ALB / OKX / BUF 12Z soundings,
+the shear-driven forms flag a minority of layers: undulatus "possible" or better on 4 of 6 altostratus, 3 of 12
+altocumulus, 1 of 18 stratocumulus and 0 of 31 stratus layers; fluctus on 3 of 46 cirrus and 1 of 12 altocumulus
+layers. Those samples are small and from a windy winter month, so treat them as a sanity check, not a skill score.
+Gaps (perlucidus, lacunosus), asperitas, mammatus and arcus cannot be told from a profile and are not predicted.
+
+Records archived before this existed are re-analysed from their stored sounding on the next run
+(`backfill_tags`, only when `meta.tags_rev` is missing or older), keeping their METAR and satellite blocks.
+`scripts/fetch_cloud_images.py` also downloads photos for these entries, accepting only files whose names contain
+the variety's name (so, for example, "undulatus" never gets a random altocumulus photo); otherwise the page shows
+a photo of the genus labelled as an example.

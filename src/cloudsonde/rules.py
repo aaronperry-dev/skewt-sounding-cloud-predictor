@@ -66,6 +66,32 @@ class Rules:
     n_scenarios: int = 31              # daytime-heating scenarios: +0 ... +30 F
     iss_temp_c: float = -38.0          # contrail-capable temperature
     persistence: dict = field(default_factory=lambda: dict(PERSISTENCE))
+    # Species / varieties / features (varieties.py). Scores are heuristic likelihoods *given the cloud exists*.
+    shear_half_m: float = 200.0        # shear and N^2 are differenced over +- this height (radiosonde winds are noisy over shorter spans)
+    n2_min: float = 3e-5               # air counts as stably stratified (able to carry waves) above this N^2 (1/s^2)
+    tag_min: float = 0.25              # tags scoring below this are dropped
+    tag_possible: float = 0.40         # "possibly <variety>" from here
+    tag_likely: float = 0.60           # named outright from here
+    und_ri_lo: float = 0.25            # undulatus: Richardson number at/below this scores full, ...
+    und_ri_hi: float = 1.00            # ...and nothing at/above this
+    und_shear_lo: float = 0.004        # shear (1/s) giving 0 ... 
+    und_shear_hi: float = 0.008        # ... and full marks
+    und_cap: float = 0.70              # best possible undulatus score (sounding levels are far apart)
+    flu_ri_lo: float = 0.10            # fluctus (Kelvin-Helmholtz billows): Ri full marks at/below this ...
+    flu_ri_hi: float = 0.35            # ... zero at/above
+    flu_cap: float = 0.60
+    unc_shear_lo: float = 0.012        # cirrus uncinus: peak shear (1/s) in the ice layer giving 0 ...
+    unc_shear_hi: float = 0.020        # ... and full marks
+    fib_wind_lo_kt: float = 70.0       # cirrostratus fibratus: wind at the layer giving 0 ...
+    fib_wind_hi_kt: float = 110.0      # ... and full marks
+    len_wind_lo_kt: float = 22.0       # lenticularis: flow at the layer giving 0 ...
+    len_wind_hi_kt: float = 40.0       # ... and full marks
+    rad_spd_lo_kt: float = 10.0        # radiatus (cloud streets): mean boundary-layer wind giving 0 ...
+    rad_spd_hi_kt: float = 18.0        # ... and full marks
+    rad_dir_lo: float = 20.0           # direction change (deg) through the layer with no penalty ...
+    rad_dir_hi: float = 45.0           # ... and with full penalty
+    # How often shear-driven ripples actually show, by genus, relative to altocumulus/altostratus (1.0)
+    und_prior: dict = field(default_factory=lambda: dict(ac=1.0, as_=0.9, cc=0.8, sc=0.8, st=0.5))
 
 
 DEFAULT_RULES = Rules()
