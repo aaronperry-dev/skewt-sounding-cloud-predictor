@@ -33,6 +33,28 @@
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const rng = seed => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 
+  // ------------------------------------------------------------------ theme (light by default, remembered per browser)
+  // CSS handles the page itself; these palettes colour the SVG drawings, which are rebuilt when the theme changes.
+  const PALS = {
+    dark:  { plot: '#0a0f14', iso: '#ffffff14', isoCold: '#9ecae133', iso0: '#6baed6', isobar: '#ffffff22', dry: '#fdae6b24', moist: '#74c47633',
+             mix: '#9ecae133', frame: '#3b4a5a', text: '#94a3b2', zeroTxt: '#6baed6', lblBg: '#0a0f14', lblOp: .82, lblTxt: '#e8eef4', barb: '#cfd8e0',
+             cross: '#ffffffaa', dot: '#fff', grid: '#ffffff1c', rhBg: '#0a0f14', rhOp: .78, rhLine: '#9ecae1', warn: '#fec44f', hit: '#a1d99b', miss: '#fdae6b',
+             t: '#e41a1c', td: '#4daf4a', parcel: '#e78ac3' },
+    light: { plot: '#f7f9fb', iso: '#0000001a', isoCold: '#3182bd55', iso0: '#2b7bb9', isobar: '#00000030', dry: '#e6550d40', moist: '#2e8b3a55',
+             mix: '#3182bd55', frame: '#8c9bab', text: '#4d5d6f', zeroTxt: '#2b7bb9', lblBg: '#ffffff', lblOp: .92, lblTxt: '#14202b', barb: '#2f3d4b',
+             cross: '#000000b0', dot: '#000', grid: '#0000002a', rhBg: '#ffffff', rhOp: .86, rhLine: '#2b7bb9', warn: '#b7791f', hit: '#2e8b3a', miss: '#d9480f',
+             t: '#d7191c', td: '#238b2d', parcel: '#c2379f' }
+  };
+  const THEME_KEY = 'csv-theme';
+  let P = PALS.light;
+  function savedTheme() { try { const t = localStorage.getItem(THEME_KEY); if (t === 'dark' || t === 'light') return t; } catch (e) { /* storage blocked */ } return 'light'; }
+  function applyTheme(t, persist) {
+    document.documentElement.setAttribute('data-theme', t); P = PALS[t];
+    const b = $('#themeBtn'); if (b) { b.textContent = t === 'light' ? '\u263E Dark mode' : '\u2600 Light mode'; b.setAttribute('aria-pressed', String(t === 'dark')); }
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', t === 'light' ? '#eef2f6' : '#0e1318');
+    if (persist) { try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* ignore */ } }
+  }
+
   const state = { index: null, catalog: null, cat: {}, fam: {}, stn: null, run: null, data: null,
                   k: 0, mode: 'am', sel: null, credits: {}, hl: null, obsSel: null };
 
@@ -69,6 +91,8 @@
   }
 
   async function init() {
+    applyTheme(savedTheme(), false);
+    $('#themeBtn').addEventListener('click', () => { applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light', true); if (state.data) renderAll(true); });
     try {
       const [index, catalog] = await Promise.all([getJSON('data/index.json'), getJSON('clouds.json')]);
       state.index = index; state.catalog = catalog;
@@ -173,7 +197,7 @@
     svg.replaceChildren();
     const defs = el('defs', {}, svg);
     const cp = el('clipPath', { id: 'plotclip' }, defs); el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH }, cp);
-    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: '#0a0f14' }, svg);
+    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: P.plot }, svg);
     const g = el('g', { 'clip-path': 'url(#plotclip)' }, svg);
     const grid = el('g', { fill: 'none', 'stroke-width': 1 }, g);
 
@@ -181,24 +205,24 @@
     for (let T = -140; T <= 50; T += 10) {
       const hot = T === 0, cold = T === -20 || T === -40;
       el('path', { d: path([[xOf(T, SK.pBot), yOf(SK.pBot)], [xOf(T, SK.pTop), yOf(SK.pTop)]]),
-        stroke: hot ? '#6baed6' : cold ? '#9ecae133' : '#ffffff14', 'stroke-width': hot ? 1.6 : 1, 'stroke-dasharray': hot ? '' : '' }, grid);
+        stroke: hot ? P.iso0 : cold ? P.isoCold : P.iso, 'stroke-width': hot ? 1.6 : 1, 'stroke-dasharray': hot ? '' : '' }, grid);
     }
     // isobars
-    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200, 150]) el('path', { d: path([[SK.L, yOf(p)], [SK.L + SK.PW, yOf(p)]]), stroke: '#ffffff22' }, grid);
+    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200, 150]) el('path', { d: path([[SK.L, yOf(p)], [SK.L + SK.PW, yOf(p)]]), stroke: P.isobar }, grid);
     // dry adiabats
     for (let th = -40; th <= 200; th += 10) {
       const pts = []; for (let p = SK.pBot; p >= SK.pTop; p -= 25) { const T = (th + 273.15) * Math.pow(p / 1000, KAPPA) - 273.15; pts.push([xOf(T, p), yOf(p)]); }
-      el('path', { d: path(pts), stroke: '#fdae6b24', 'stroke-width': 1 }, grid);
+      el('path', { d: path(pts), stroke: P.dry, 'stroke-width': 1 }, grid);
     }
     // moist adiabats
     for (let T0 = -24; T0 <= 36; T0 += 4) {
       const pts = moistCurve(T0, 1000, SK.pTop, 25).map(([p, T]) => [xOf(T, p), yOf(p)]);
-      el('path', { d: path(pts), stroke: '#74c47633', 'stroke-width': 1, 'stroke-dasharray': '3 3' }, grid);
+      el('path', { d: path(pts), stroke: P.moist, 'stroke-width': 1, 'stroke-dasharray': '3 3' }, grid);
     }
     // mixing ratio lines
     for (const w of [1, 2, 4, 8, 16, 24]) {
       const pts = []; for (let p = SK.pBot; p >= 600; p -= 50) { const e = p * w / (622 + w), l = Math.log(e / 6.1094); const Td = 243.04 * l / (17.625 - l); pts.push([xOf(Td, p), yOf(p)]); }
-      el('path', { d: path(pts), stroke: '#9ecae133', 'stroke-width': 1, 'stroke-dasharray': '1 4' }, grid);
+      el('path', { d: path(pts), stroke: P.mix, 'stroke-width': 1, 'stroke-dasharray': '1 4' }, grid);
     }
 
     // cloud layer bands (observed)
@@ -224,26 +248,26 @@
       arr.forEach((v, i) => { if (v == null) flush(); else cur.push([xOf(v, S.p[i]), yOf(S.p[i])]); });
       flush();
     };
-    segs(S.td, '#4daf4a', 2.6); segs(S.t, '#e41a1c', 2.6);
+    segs(S.td, P.td, 2.6); segs(S.t, P.t, 2.6);
 
     // parcel
     const pp = d.parcel_p, pt = sc.parcel_t;
-    el('path', { d: path(pp.map((p, i) => [xOf(pt[i], p), yOf(p)])), fill: 'none', stroke: '#e78ac3', 'stroke-width': 1.9, 'stroke-dasharray': '6 4' }, g);
+    el('path', { d: path(pp.map((p, i) => [xOf(pt[i], p), yOf(p)])), fill: 'none', stroke: P.parcel, 'stroke-width': 1.9, 'stroke-dasharray': '6 4' }, g);
 
     // frame and labels
-    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: 'none', stroke: '#3b4a5a' }, svg);
-    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200]) el('text', { x: SK.L - 6, y: yOf(p) + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#94a3b2' }, svg).textContent = p;
+    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: 'none', stroke: P.frame }, svg);
+    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200]) el('text', { x: SK.L - 6, y: yOf(p) + 4, 'text-anchor': 'end', 'font-size': 11, fill: P.text }, svg).textContent = p;
     for (let T = -120; T <= 60; T += 10) {
       const x = xOf(T, SK.pBot); if (x < SK.L + 4 || x > SK.L + SK.PW - 4) continue;
-      el('text', { x, y: SK.T + SK.PH + 14, 'text-anchor': 'middle', 'font-size': 11, fill: T === 0 ? '#6baed6' : '#94a3b2' }, svg).textContent = T;
+      el('text', { x, y: SK.T + SK.PH + 14, 'text-anchor': 'middle', 'font-size': 11, fill: T === 0 ? P.zeroTxt : P.text }, svg).textContent = T;
     }
-    el('text', { x: SK.L + SK.PW / 2, y: SK.H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: '#94a3b2' }, svg).textContent = 'Temperature (°C) at 1050 hPa  |  pressure (hPa)';
+    el('text', { x: SK.L + SK.PW / 2, y: SK.H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: P.text }, svg).textContent = 'Temperature (°C) at 1050 hPa  |  pressure (hPa)';
     // height ticks (AGL, km) on the left of the pressure labels would clash, so put them on the right edge
     for (const zk of [1, 2, 3, 4, 6, 8, 10, 12]) {
       const p = pAtZ(zk * 1000); if (!(p >= SK.pTop)) continue;
       const y = yOf(p);
-      el('path', { d: path([[SK.L + SK.PW - 6, y], [SK.L + SK.PW, y]]), stroke: '#94a3b2' }, svg);
-      el('text', { x: SK.L + SK.PW - 9, y: y + 3.5, 'text-anchor': 'end', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = zk + ' km';
+      el('path', { d: path([[SK.L + SK.PW - 6, y], [SK.L + SK.PW, y]]), stroke: P.text }, svg);
+      el('text', { x: SK.L + SK.PW - 9, y: y + 3.5, 'text-anchor': 'end', 'font-size': 10, fill: P.text }, svg).textContent = zk + ' km';
     }
 
     // METAR cloud bases at their pressure level (right of the plot, between the km ticks and the wind barbs)
@@ -258,13 +282,13 @@
       const gid = topGenus(L), c = state.cat[gid]; if (!c) return;
       const ymid = (yOf(L.p_top) + yOf(L.p_base)) / 2; let y = ymid; if (Math.abs(y - lastY) < 14) y = lastY - 14; lastY = y;
       const txt = `${c.abbr} ${km(L.base_agl)}-${km(L.top_agl)} km`;
-      el('rect', { x: SK.L + 6, y: y - 9, width: txt.length * 5.9 + 10, height: 15, rx: 3, fill: '#0a0f14', 'fill-opacity': .82, stroke: famColor(L.family), 'stroke-opacity': .7 }, lab);
-      el('text', { x: SK.L + 11, y: y + 2.5, 'font-size': 10.5, fill: '#e8eef4' }, lab).textContent = txt;
+      el('rect', { x: SK.L + 6, y: y - 9, width: txt.length * 5.9 + 10, height: 15, rx: 3, fill: P.lblBg, 'fill-opacity': P.lblOp, stroke: famColor(L.family), 'stroke-opacity': .7 }, lab);
+      el('text', { x: SK.L + 11, y: y + 2.5, 'font-size': 10.5, fill: P.lblTxt }, lab).textContent = txt;
     });
 
     // wind barbs
     const wx = SK.L + SK.PW + 56;
-    el('text', { x: wx, y: SK.T + 8, 'text-anchor': 'middle', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'kt';
+    el('text', { x: wx, y: SK.T + 8, 'text-anchor': 'middle', 'font-size': 10, fill: P.text }, svg).textContent = 'kt';
     for (let p = 1000; p >= 200; p -= 50) {
       const o = profileAt(p); if (o.wspd == null || o.wdir == null) continue;
       barb(svg, wx, yOf(p), o.wdir, o.wspd);
@@ -272,9 +296,9 @@
 
     // crosshair layer (updated on hover)
     const ch = el('g', { id: 'xh', style: 'pointer-events:none' }, svg);
-    el('path', { id: 'xhLine', stroke: '#ffffffaa', 'stroke-width': 1, 'stroke-dasharray': '4 3', d: '' }, ch);
-    el('circle', { id: 'xhT', r: 4, fill: '#e41a1c', stroke: '#fff', 'stroke-width': 1, display: 'none' }, ch);
-    el('circle', { id: 'xhTd', r: 4, fill: '#4daf4a', stroke: '#fff', 'stroke-width': 1, display: 'none' }, ch);
+    el('path', { id: 'xhLine', stroke: P.cross, 'stroke-width': 1, 'stroke-dasharray': '4 3', d: '' }, ch);
+    el('circle', { id: 'xhT', r: 4, fill: P.t, stroke: P.dot, 'stroke-width': 1, display: 'none' }, ch);
+    el('circle', { id: 'xhTd', r: 4, fill: P.td, stroke: P.dot, 'stroke-width': 1, display: 'none' }, ch);
     const hit = el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: 'transparent' }, svg);
     hit.addEventListener('mousemove', ev => hover(ev, svg));
     hit.addEventListener('mouseleave', () => { $('#xhLine').setAttribute('d', ''); $('#xhT').setAttribute('display', 'none'); $('#xhTd').setAttribute('display', 'none'); $('#readout').textContent = 'Hover the diagram to interrogate the sounding.'; });
@@ -282,12 +306,12 @@
 
   function barb(svg, x, y, dir, spd) {
     const s = Math.round(spd / 5) * 5, L = 30, a = dir * Math.PI / 180, sx = Math.sin(a), sy = -Math.cos(a), px = -sy, py = sx;
-    const g = el('g', { stroke: '#cfd8e0', 'stroke-width': 1.3, fill: 'none' }, svg);
+    const g = el('g', { stroke: P.barb, 'stroke-width': 1.3, fill: 'none' }, svg);
     if (s < 5) { el('circle', { cx: x, cy: y, r: 3.5 }, g); return; }
     el('path', { d: `M${x} ${y}L${x + sx * L} ${y + sy * L}` }, g);
     let rem = s, cur = L;
     while (rem >= 50) { const x0 = x + sx * cur, y0 = y + sy * cur, x1 = x + sx * (cur - 6), y1 = y + sy * (cur - 6);
-      el('path', { d: `M${x0} ${y0}L${x0 + px * 11} ${y0 + py * 11}L${x1} ${y1}Z`, fill: '#cfd8e0' }, g); cur -= 8; rem -= 50; }
+      el('path', { d: `M${x0} ${y0}L${x0 + px * 11} ${y0 + py * 11}L${x1} ${y1}Z`, fill: P.barb }, g); cur -= 8; rem -= 50; }
     while (rem >= 10) { const x0 = x + sx * cur, y0 = y + sy * cur; el('path', { d: `M${x0} ${y0}L${x0 + px * 11 - sx * 4} ${y0 + py * 11 - sy * 4}` }, g); cur -= 4.5; rem -= 10; }
     if (rem >= 5) { if (cur === L) cur -= 4.5; const x0 = x + sx * cur, y0 = y + sy * cur; el('path', { d: `M${x0} ${y0}L${x0 + px * 6 - sx * 2} ${y0 + py * 6 - sy * 2}` }, g); }
   }
@@ -400,21 +424,21 @@
 
     // height axis + gridlines
     for (const z of [0, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 14000]) {
-      el('path', { d: `M${CO.rx0} ${yz(z)}H${CO.sx1}`, stroke: '#ffffff1c' }, svg);
-      el('text', { x: CO.rx0 - 5, y: yz(z) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: '#94a3b2' }, svg).textContent = z / 1000;
+      el('path', { d: `M${CO.rx0} ${yz(z)}H${CO.sx1}`, stroke: P.grid }, svg);
+      el('text', { x: CO.rx0 - 5, y: yz(z) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: P.text }, svg).textContent = z / 1000;
     }
-    el('text', { x: 10, y: 14, 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'km AGL';
+    el('text', { x: 10, y: 14, 'font-size': 10, fill: P.text }, svg).textContent = 'km AGL';
 
     // effective-RH profile
-    el('rect', { x: CO.rx0, y: CO.T, width: CO.rx1 - CO.rx0, height: CO.B - CO.T, fill: '#0a0f14', 'fill-opacity': .78 }, svg);
+    el('rect', { x: CO.rx0, y: CO.T, width: CO.rx1 - CO.rx0, height: CO.B - CO.T, fill: P.rhBg, 'fill-opacity': P.rhOp }, svg);
     const rx = v => CO.rx0 + clamp(v, 0, 100) / 100 * (CO.rx1 - CO.rx0);
-    for (const v of [25, 50, 75]) el('path', { d: `M${rx(v)} ${CO.T}V${CO.B}`, stroke: '#ffffff14' }, svg);
-    el('path', { d: `M${rx(90)} ${CO.T}V${CO.B}`, stroke: '#fec44f', 'stroke-dasharray': '4 3', 'stroke-opacity': .85 }, svg);
-    el('text', { x: rx(90), y: CO.T - 5, 'text-anchor': 'middle', 'font-size': 9.5, fill: '#fec44f' }, svg).textContent = '90';
-    el('text', { x: (CO.rx0 + CO.rx1) / 2, y: CO.B + 16, 'text-anchor': 'middle', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'effective RH %';
+    for (const v of [25, 50, 75]) el('path', { d: `M${rx(v)} ${CO.T}V${CO.B}`, stroke: P.iso }, svg);
+    el('path', { d: `M${rx(90)} ${CO.T}V${CO.B}`, stroke: P.warn, 'stroke-dasharray': '4 3', 'stroke-opacity': .85 }, svg);
+    el('text', { x: rx(90), y: CO.T - 5, 'text-anchor': 'middle', 'font-size': 9.5, fill: P.warn }, svg).textContent = '90';
+    el('text', { x: (CO.rx0 + CO.rx1) / 2, y: CO.B + 16, 'text-anchor': 'middle', 'font-size': 10, fill: P.text }, svg).textContent = 'effective RH %';
     const pts = []; S.rh_eff.forEach((v, i) => { if (v != null && S.z_agl[i] <= CO.zMax) pts.push([rx(v), yz(S.z_agl[i])]); });
     if (pts.length > 1) {
-      el('path', { d: path(pts), fill: 'none', stroke: '#9ecae1', 'stroke-width': 1.8 }, svg);
+      el('path', { d: path(pts), fill: 'none', stroke: P.rhLine, 'stroke-width': 1.8 }, svg);
       layers().forEach((L, i) => { // highlight the profile inside each detected layer
         const seg = []; S.rh_eff.forEach((v, j) => { if (v != null && S.z_agl[j] >= L.base_agl - 40 && S.z_agl[j] <= L.top_agl + 40) seg.push([rx(v), yz(S.z_agl[j])]); });
         if (seg.length > 1) el('path', { d: path(seg), fill: 'none', stroke: famColor(L.family), 'stroke-width': state.hl === i ? 4 : 3, 'stroke-linecap': 'round' }, svg);
@@ -505,7 +529,7 @@
   function obsTick(parent, x, y, s, l) { // left-pointing triangle: filled = inside a detected layer, hollow = not
     const sel = state.obsSel === s.id, pts = `${x},${y} ${x + 9},${y - 4.5} ${x + 9},${y + 4.5}`;
     const g = el('g', { class: 'obs-tick', style: 'cursor:pointer' }, parent);
-    el('polygon', { points: pts, fill: l.matched ? '#a1d99b' : 'none', 'fill-opacity': l.matched ? .85 : 0, stroke: sel ? '#fff' : (l.matched ? '#a1d99b' : '#fdae6b'), 'stroke-width': sel ? 2 : 1.4 }, g);
+    el('polygon', { points: pts, fill: l.matched ? P.hit : 'none', 'fill-opacity': l.matched ? .85 : 0, stroke: sel ? '#ffd966' : (l.matched ? P.hit : P.miss), 'stroke-width': sel ? 2 : 1.4 }, g);
     el('title', {}, g).textContent = obsLayerText(s, l);
     g.addEventListener('click', ev => { ev.stopPropagation(); state.obsSel = state.obsSel === s.id ? null : s.id; renderAll(true); });
   }

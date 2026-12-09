@@ -1,17 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cloud Sounding Viewer - overhead cloud prediction from 12Z soundings</title>
 <meta name="description" content="Interrogates daily 12Z SPC skew-T soundings and predicts which cloud types may be seen overhead.">
+<meta name="theme-color" content="#eef2f6">
+<script>try{var t=localStorage.getItem('csv-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
-    <svg class="logo" viewBox="0 0 48 32" aria-hidden="true"><path d="M12 28a9 9 0 0 1-1-17.9A12 12 0 0 1 34 9a9.5 9.5 0 0 1 3 18.6V28z" fill="#9ecae1"/></svg>
+    <svg class="logo" viewBox="0 0 48 32" aria-hidden="true"><path d="M12 28a9 9 0 0 1-1-17.9A12 12 0 0 1 34 9a9.5 9.5 0 0 1 3 18.6V28z"/></svg>
     <div>
       <h1>Cloud Sounding Viewer</h1>
       <p>What will the sky look like overhead? Read from the 12Z upper-air sounding.</p>
@@ -24,6 +26,7 @@
     <label>Run
       <select id="selRun" aria-label="Sounding run"></select>
     </label>
+    <button id="themeBtn" class="btn themebtn" type="button" aria-label="Switch between light and dark mode">&#9790; Dark mode</button>
     <span id="badgeSource" class="badge" title="">-</span>
     <span id="badgeDemo" class="badge demo" title="This is invented test data, not an observation">DEMO - synthetic data</span>
   </div>

@@ -81,3 +81,7 @@ PYTHONPATH=src python -m cloudsonde.fetch --stations GYX --force   # real fetch 
 ```
 
 `tests/fixtures/*.txt` are **synthetic** profiles in the SPC layout (invented, flagged as such), not observations.
+
+## Light / dark mode
+
+The page opens in light mode. The button in the top bar switches to dark mode and the choice is remembered in that browser (`localStorage`, key `csv-theme`). Page colours are CSS variables in `docs/style.css` (`:root` = light, `:root[data-theme="dark"]` = dark); the skew-T and sky-column drawings take their colours from the `PALS` table at the top of `docs/app.js` and are redrawn when you switch. The sky in the Sky overhead column stays a sky in both modes.
