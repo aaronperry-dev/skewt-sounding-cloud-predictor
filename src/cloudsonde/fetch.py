@@ -5,6 +5,7 @@ Usage (from the repo root)::
     python -m cloudsonde.fetch                       # latest 12Z run for the configured stations
     python -m cloudsonde.fetch --date 20261209       # a specific day
     python -m cloudsonde.fetch --stations GYX,ALB --force
+    python -m cloudsonde.fetch --obs-only            # re-pull METAR/ASOS for records already archived
 
 Source order: the SPC text file (``--source spc``) is used only if SPC's robots.txt allows
 this client; otherwise (or on failure) the Iowa Environmental Mesonet RAOB JSON API is used.
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from . import nws
+from . import metar, nws, verify
 from .analyze import analyze
 from .parse import Sounding, SoundingParseError, parse_iem_json, parse_spc_text
 
@@ -176,6 +177,49 @@ def fetch_sounding(station: str, dt: datetime, source: str = "auto") -> Sounding
         return None
 
 
+# ------------------------------------------------------------------ observations
+OBS_DEFAULTS = dict(enabled=True, radius_km=120, max_stations=14, window_min=60, use_tgftp=True,
+                    catalog="config/obs_stations.json")
+
+
+def obs_settings(config: dict) -> dict:
+    return {**OBS_DEFAULTS, **config.get("obs", {})}
+
+
+def collect_obs(meta: dict, valid: datetime, config: dict, catalog: list[dict]) -> dict | None:
+    """METAR/ASOS near the sounding site; never raises (observations are optional)."""
+    cfg = obs_settings(config)
+    if not cfg["enabled"] or meta.get("lat") is None or not catalog:
+        return None
+    try:
+        block = metar.collect(meta["lat"], meta["lon"], valid, catalog, radius_km=float(cfg["radius_km"]),
+                              limit=int(cfg["max_stations"]), window_min=int(cfg["window_min"]),
+                              use_tgftp=bool(cfg["use_tgftp"]))
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("observations skipped: %s", exc)
+        return None
+    block.update(radius_km=float(cfg["radius_km"]), window_min=int(cfg["window_min"]),
+                 fetched=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"))
+    return block
+
+
+def refresh_obs_in_record(record: dict, config: dict, catalog: list[dict]) -> bool:
+    """Re-pull observations for an archived record using the profile stored in it."""
+    m, S = record["meta"], record["sounding"]
+    if not m.get("valid"):
+        return False
+    valid = datetime.fromisoformat(m["valid"].replace("Z", "+00:00"))
+    block = collect_obs(m, valid, config, catalog)
+    if block is None:
+        return False
+    z0 = float(m.get("station_elev_m") or 0.0)
+    nan = float("nan")
+    verify.annotate(block, S["p"], [z + z0 for z in S["z_agl"]], [nan if v is None else v for v in S["t"]],
+                    [nan if v is None else v for v in S["td"]], record["layers"])
+    record["obs"] = block
+    return True
+
+
 # ------------------------------------------------------------------ CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -187,6 +231,9 @@ def main(argv=None) -> int:
     ap.add_argument("--source", choices=["auto", "spc", "iem"], default="auto")
     ap.add_argument("--force", action="store_true", help="re-fetch even if already archived")
     ap.add_argument("--no-nws", action="store_true", help="skip the NWS forecast-high lookup")
+    ap.add_argument("--no-obs", action="store_true", help="skip the METAR/ASOS lookup")
+    ap.add_argument("--obs-only", action="store_true", help="only (re)pull METAR/ASOS for records already archived")
+    ap.add_argument("--refresh-stations", action="store_true", help="rebuild the cached METAR station list")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -198,11 +245,37 @@ def main(argv=None) -> int:
     out = pathlib.Path(args.out)
     log.info("run %s, stations %s", rid, ",".join(stations))
 
+    catalog: list[dict] = []
+    if obs_settings(config)["enabled"] and not args.no_obs:
+        try:
+            catalog = metar.load_catalog(pathlib.Path(obs_settings(config)["catalog"]), force=args.refresh_stations)
+        except Exception as exc:                                # noqa: BLE001
+            log.warning("METAR station list unavailable: %s", exc)
+
+    if args.obs_only:
+        n = 0
+        for stn in stations:
+            path = out / "runs" / rid / f"{stn}.json"
+            if not path.exists():
+                continue
+            rec = json.loads(path.read_text())
+            if refresh_obs_in_record(rec, config, catalog):
+                write_record(out, rid, stn, rec)
+                n += 1
+                log.info("%s: observations updated (%d stations)", stn, len(rec["obs"]["stations"]))
+        log.info("done: observations refreshed for %d records", n)
+        return 0
+
     ok = skipped = missing = 0
     for stn in stations:
         path = out / "runs" / rid / f"{stn}.json"
         if path.exists() and is_real_record(path) and not args.force:
             skipped += 1
+            if catalog and not args.no_obs:                       # archived before observations existed (or none found yet)
+                rec = json.loads(path.read_text())
+                if not (rec.get("obs") or {}).get("stations") and refresh_obs_in_record(rec, config, catalog):
+                    write_record(out, rid, stn, rec)
+                    log.info("%s: added observations to archived record (%d stations)", stn, len(rec["obs"]["stations"]))
             continue
         try:
             snd = fetch_sounding(stn, dt, args.source)
@@ -221,10 +294,11 @@ def main(argv=None) -> int:
             res = nws.forecast_high_c(meta["lat"], meta["lon"], snd.valid)
             if res:
                 tmax, src = res[0], f"NWS forecast ({res[1]})"
-        record = analyze(snd, meta, tmax_c=tmax, tmax_source=src)
+        obs = None if args.no_obs else collect_obs(meta, snd.valid or dt, config, catalog)
+        record = analyze(snd, meta, tmax_c=tmax, tmax_source=src, obs=obs)
         write_record(out, rid, stn, record)
         ok += 1
-        log.info("%s: wrote %s", stn, path)
+        log.info("%s: wrote %s%s", stn, path, f" ({len(obs['stations'])} METAR stations)" if obs else "")
         time.sleep(1.0)      # be polite
 
     removed = prune(out, int(config.get("retention_runs", 30)))

@@ -33,7 +33,7 @@
   const rng = seed => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 
   const state = { index: null, catalog: null, cat: {}, fam: {}, stn: null, run: null, data: null,
-                  k: 0, mode: 'am', sel: null, credits: {}, hl: null };
+                  k: 0, mode: 'am', sel: null, credits: {}, hl: null, obsSel: null };
 
   // ------------------------------------------------------------------ thermo (display only)
   const KAPPA = 0.2854, EPS = 0.62197, RD = 287.04, CP = 1005.7, LV0 = 2.501e6;
@@ -114,7 +114,7 @@
     const n = state.data.scenarios.length;
     state.k = clamp(k != null && !isNaN(k) ? k : state.data.meta.default_scenario, 0, n - 1);
     const t = $('#tmax'); t.max = n - 1; t.value = state.k;
-    state.sel = null; state.hl = null;
+    state.sel = null; state.hl = null; state.obsSel = null;
     renderAll(false);
   }
   function setMode(m) {
@@ -244,6 +244,12 @@
       el('path', { d: path([[SK.L + SK.PW - 6, y], [SK.L + SK.PW, y]]), stroke: '#94a3b2' }, svg);
       el('text', { x: SK.L + SK.PW - 9, y: y + 3.5, 'text-anchor': 'end', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = zk + ' km';
     }
+
+    // METAR cloud bases at their pressure level (right of the plot, between the km ticks and the wind barbs)
+    obsTicks().forEach(({ s: st, l }) => {
+      if (!(l.p >= SK.pTop && l.p <= SK.pBot)) return;
+      obsTick(svg, SK.L + SK.PW + 2, yOf(l.p), st, l);
+    });
 
     // layer labels
     const lab = el('g', {}, svg); let lastY = -99;
@@ -463,10 +469,90 @@
     });
     if (!items.length) el('text', { x: (CO.sx0 + CO.sx1) / 2, y: (CO.T + CO.B) / 2, 'text-anchor': 'middle', 'font-size': 13, fill: '#e8eef4', 'fill-opacity': .85 }, svg).textContent = 'No cloud layers indicated';
 
+    if (!pm) { // METAR cloud bases, right edge (12Z view only: the reports are from the sounding hour)
+      const og = el('g', {}, svg), ot = obsTicks().filter(({ l }) => l.z_agl != null && l.z_agl <= CO.zMax);
+      ot.forEach(({ s: st, l }) => obsTick(og, CO.sx1 - 12, yz(Math.max(l.z_agl, 0)), st, l));
+      const sel = ot.filter(({ s: st }) => state.obsSel === st.id).sort((a, b) => a.l.z_agl - b.l.z_agl);
+      let lastY = 1e9;
+      sel.reverse().forEach(({ s: st, l }) => { // label the selected station (stacked so labels never overlap)
+        let y = yz(Math.max(l.z_agl, 0)); if (lastY - y < 13) y = lastY - 13; lastY = y;
+        const txt = `${st.icao} ${l.cover} ${Math.round(l.base_ft / 100) * 100} ft`;
+        el('rect', { x: CO.sx1 - 20 - txt.length * 5.6, y: y - 9, width: txt.length * 5.6 + 8, height: 14, rx: 3, fill: '#0a0f14', 'fill-opacity': .85, stroke: '#fff', 'stroke-opacity': .7 }, og);
+        el('text', { x: CO.sx1 - 16, y: y + 1.5, 'text-anchor': 'end', 'font-size': 9.5, fill: '#fff' }, og).textContent = txt;
+      });
+    }
+    const obsN = !pm ? obsTicks().length : 0;
     $('#colNote').innerHTML = pm
       ? `<b>Afternoon</b>, high ${Math.round(scen().tmax_f)}&deg;F: 12Z layers faded by persistence, plus heated-parcel cloud.`
-      : `<b>12Z snapshot</b>: layers detected in the observed profile.`;
+      : `<b>12Z snapshot</b>: detected layers.` + (obsN ? ` Triangles: METAR cloud bases (filled = in a layer).` : '');
   }
+
+  // ------------------------------------------------------------------ METAR / ASOS observations
+  const obsBlock = () => (state.data && state.data.obs && state.data.obs.stations) ? state.data.obs : null;
+  function obsTicks() { // one entry per reported cloud layer that could be placed on the sounding
+    const o = obsBlock(), out = [];
+    if (o) o.stations.forEach(s => s.sky.forEach(l => { if (l.p != null && l.z_agl != null) out.push({ s, l }); }));
+    return out;
+  }
+  function obsLayerText(s, l) {
+    const base = `${l.cover} ${Math.round(l.base_ft / 100) * 100} ft` + (l.type ? ' ' + l.type : '');
+    return `${s.icao}: ${base} AGL stn \u2192 ${l.p != null ? Math.round(l.p) + ' hPa' : '?'}` +
+      (l.t_env != null ? `, ${Math.round(l.t_env)}\u00B0C` : '') + (l.rh_near != null ? `, sounding RH ${l.rh_near}%` : '') + (l.matched ? ' \u2713 inside a detected layer' : ' (no detected layer here)');
+  }
+  function obsTick(parent, x, y, s, l) { // left-pointing triangle: filled = inside a detected layer, hollow = not
+    const sel = state.obsSel === s.id, pts = `${x},${y} ${x + 9},${y - 4.5} ${x + 9},${y + 4.5}`;
+    const g = el('g', { class: 'obs-tick', style: 'cursor:pointer' }, parent);
+    el('polygon', { points: pts, fill: l.matched ? '#a1d99b' : 'none', 'fill-opacity': l.matched ? .85 : 0, stroke: sel ? '#fff' : (l.matched ? '#a1d99b' : '#fdae6b'), 'stroke-width': sel ? 2 : 1.4 }, g);
+    el('title', {}, g).textContent = obsLayerText(s, l);
+    g.addEventListener('click', ev => { ev.stopPropagation(); state.obsSel = state.obsSel === s.id ? null : s.id; renderAll(true); });
+  }
+  const VERDICT = {
+    match: ['\u2713 inside a detected layer', 'good'], partial: ['\u2248 partly inside a layer', 'mid'],
+    near: ['\u2248 humid there, below threshold', 'mid'], miss: ['\u2717 sounding is dry there', 'bad'], clear_ok: ['\u2713 clear, none expected', 'good'],
+    clear_miss: ['\u2717 clear; sounding shows low cloud', 'bad'],
+  };
+  function renderObs() {
+    const o = obsBlock(), tbl = $('#obsTable'), sum = $('#obsSummary'), note = $('#obsNote');
+    if (!o) {
+      sum.textContent = 'No METAR/ASOS data is stored with this run. Add it with: python -m cloudsonde.fetch --obs-only';
+      note.textContent = ''; tbl.replaceChildren(); return;
+    }
+    const demo = state.data.meta.synthetic, sm = o.summary || {};
+    note.textContent = `within ${o.radius_km} km \u00B7 \u00B1${o.window_min} min of ${state.data.meta.valid_label || '12Z'}` + (demo ? ' \u00B7 DEMO: invented reports' : '');
+    sum.replaceChildren();
+    if (!o.stations.length) { sum.append(o.notes && o.notes.length ? o.notes.join(' ') : 'No reports found.'); tbl.replaceChildren(); return; }
+    sum.append(h('b', { text: sm.text || '' }), h('span', { class: 'muted', text: `  Source: ${o.source}.` }));
+    if (sm.types_seen && sm.types_seen.length) sum.append(h('div', { class: 'muted', text: 'Cloud types named in the reports: ' + sm.types_seen.map(t => (state.cat[t.genus] || { name: t.genus }).name + ' (' + t.code + ')').join(', ') + '.' }));
+    const head = h('thead', {}, h('tr', {}, ...['Station', 'Dist', 'Report', 'Sky (base AGL station \u2192 sounding level, RH)', 'Weather', 'T / Td', 'Check'].map(x => h('th', { text: x }))));
+    const rows = [];
+    o.stations.forEach(s => {
+      const sky = s.sky.length ? s.sky.map(l => h('span', { class: 'lay' },
+        h('span', { class: l.matched ? 'ok' : 'no', text: l.matched ? '\u2713 ' : '\u2022 ' }),
+        `${l.cover} ${Math.round(l.base_ft / 100) * 100} ft${l.type ? ' ' + l.type : ''}`,
+        h('span', { class: 'muted', text: l.p != null ? ` \u2192 ${Math.round(l.p)} hPa, ${Math.round(l.t_env)}\u00B0C` + (l.rh_near != null ? `, RH ${l.rh_near}%` : '') : '' }))) :
+        [h('span', { class: 'muted', text: s.clear ? 'clear below 12,000 ft' : 'no cloud reported' })];
+      const wxs = [s.wx_text, s.vis_sm != null ? `vis ${s.vis_sm >= 10 ? '10+' : +s.vis_sm.toFixed(2)} mi` : null].filter(Boolean).join(' \u00B7 ');
+      const v = VERDICT[s.verdict] || ['-', 'mid'];
+      const tr = h('tr', { class: state.obsSel === s.id ? 'sel' : '', tabindex: 0, onclick: () => { state.obsSel = state.obsSel === s.id ? null : s.id; renderAll(true); } },
+        h('td', { class: 'stn' }, h('b', { text: s.icao || s.id }), h('span', { class: 'sub', text: `${s.name || ''}${s.elev_m > 300 ? ' \u00B7 ' + Math.round(s.elev_m) + ' m' : ''}` })),
+        h('td', { text: `${Math.round(s.dist_km)} km ${s.compass}` }),
+        h('td', { text: `${s.valid.slice(11, 16)}Z`, title: s.speci ? 'special report' : '' }, h('span', { class: 'sub', text: `${s.dt_min > 0 ? '+' : ''}${s.dt_min} min${s.speci ? ' SPECI' : ''}` })),
+        h('td', {}, ...sky), h('td', { text: wxs || '-' }),
+        h('td', { text: s.temp_c == null ? '-' : `${s.temp_c.toFixed(1)} / ${s.dew_c == null ? '-' : s.dew_c.toFixed(1)}\u00B0C` }),
+        h('td', { class: 'v ' + v[1], text: v[0] }));
+      tr.addEventListener('keydown', ev => { if (ev.key === 'Enter') tr.click(); });
+      rows.push(tr);
+      if (state.obsSel === s.id) {
+        const sn = s.snd_at_station, extra = [];
+        if (sn) extra.push(`Sounding at ${Math.round(sn.z_msl != null ? sn.z_msl : s.elev_m)} m MSL${sn.z_msl > s.elev_m ? ' (lowest level)' : ''} (${Math.round(sn.p)} hPa): T ${sn.t.toFixed(1)}\u00B0C` + (sn.td != null ? `, Td ${sn.td.toFixed(1)}\u00B0C` : '') + (sn.rh_eff != null ? `, effective RH ${sn.rh_eff}%` : '') + (s.dt_vs_sounding != null ? `; observed minus sounding T: ${s.dt_vs_sounding > 0 ? '+' : ''}${s.dt_vs_sounding.toFixed(1)}\u00B0C` : ''));
+        if (s.in_cloud) extra.push('Visibility under 1 mile with a ceiling at or below 200 ft: the station is inside cloud or fog.');
+        if (s.remark_flags && s.remark_flags.length) extra.push('Remarks: ' + s.remark_flags.join(', '));
+        rows.push(h('tr', { class: 'rawrow' }, h('td', { colspan: 7 }, h('div', { class: 'raw', text: s.raw }), ...extra.map(t => h('div', { class: 'sub', text: t })))));
+      }
+    });
+    tbl.replaceChildren(head, h('tbody', {}, ...rows));
+  }
+  const seenIn = id => (obsBlock() ? obsBlock().stations.filter(s => (s.types || []).some(t => t.genus === id)).map(s => s.icao) : []);
 
   // ------------------------------------------------------------------ interpretation + slider
   function renderInterp() {
@@ -482,6 +568,7 @@
       ['Freezing level', fz == null ? 'n/a' : fz === 0 ? 'surface' : `${ft(fz).toLocaleString()} ft`],
     ];
     if (m.cu_onset_f != null) chips.push(['Cu onset', `≥${Math.round(m.cu_onset_f)}°F`]);
+    const ob = obsBlock(); if (ob && ob.summary && ob.summary.n) chips.push(['METAR check', `${ob.summary.n_match + ob.summary.n_clear_ok}/${ob.summary.n} agree` + (ob.summary.n_near ? `, ${ob.summary.n_near} near` : '')]);
     $('#chips').replaceChildren(...chips.map(([a, b]) => h('span', { class: 'chip' }, a + ' ', h('b', { text: b }))));
   }
   function renderHeat() {
@@ -518,6 +605,7 @@
     const shot = h('div', { class: 'shot' });
     attachPhoto(shot, c);
     const fchip = h('span', { class: 'fam', text: fam.label || c.family }); fchip.style.borderLeftColor = famColor(c.family); shot.append(fchip);
+    const seen = seenIn(id); if (seen.length) shot.append(h('span', { class: 'seen', text: 'in METAR', title: 'Named in a nearby report: ' + seen.join(', ') }));
     const b = (cls, lab, v) => [h('span', { text: lab }), h('div', { class: 'bar ' + cls }, (() => { const i = h('i'); i.style.width = pct(v); return i; })()), h('em', { text: pct(v) })];
     const why = whyText(id).head;
     const node = h('button', { class: 'card' + (Math.max(pa, pp) < .05 ? ' off' : '') + (state.sel === id ? ' sel' : ''), type: 'button', 'aria-label': `${c.name}, details`, onclick: () => openDetail(id) },
@@ -568,6 +656,7 @@
       h('h4', { text: 'What the sounding must show' }), h('p', { text: c.signal }),
       h('h4', { text: `Likelihood here: 12Z ${pct(genusProb(id, am))} · afternoon ${pct(genusProb(id, pm))}` + (e && e.base != null ? ` · ${km(e.base)}-${km(e.top)} km AGL` : '') }),
       h('ul', {}, ...whyText(id).lines.map(t => h('li', { text: t }))),
+      seenIn(id).length ? h('p', { text: 'Named in nearby METAR/ASOS reports: ' + seenIn(id).join(', ') + '.' }) : null,
       c.wmo ? h('p', {}, h('a', { href: c.wmo, target: '_blank', rel: 'noopener', text: 'Reference photos: WMO International Cloud Atlas \u2197' })) : null);
     const dlg = $('#detail'); if (!dlg.open) dlg.showModal();
     dlg.addEventListener('close', () => { state.sel = null; renderCards(); }, { once: true });
@@ -617,7 +706,7 @@
   }
   function renderAll(light) {
     if (!state.data) return;
-    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); writeHash();
+    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); renderObs(); writeHash();
   }
 
   init();

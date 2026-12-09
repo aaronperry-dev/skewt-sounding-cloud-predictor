@@ -86,6 +86,24 @@
   </section>
 </main>
 
+<section class="panel obs" id="obs" aria-label="Surface observations near the sounding">
+  <div class="gal-head">
+    <h2>Surface observations near the sounding (METAR / ASOS)</h2>
+    <span class="muted fine" id="obsNote"></span>
+  </div>
+  <div class="obs-sum" id="obsSummary"></div>
+  <div class="tablewrap obs-wrap"><table id="obsTable" class="obs-tbl"></table></div>
+  <details class="obs-help">
+    <summary>Reading this table</summary>
+    <ul>
+      <li>A METAR gives cloud <b>cover</b> and <b>base height above the station</b>; the only cloud <i>types</i> it names are CB and TCU (plus types in some remarks, e.g. Canadian reports). Each base is converted to metres MSL and then to a <b>pressure level and temperature using this sounding</b>.</li>
+      <li>&check; = the base falls inside (or within a small tolerance of) a moist layer found in the sounding. &asymp; = the sounding is humid there (RH shown) but under the layer threshold; radiosonde humidity often reads low inside cloud, so this is a near miss rather than a clear contradiction. The sounding is one column of air at one place and a METAR describes the sky over its own airport, so some disagreement is normal.</li>
+      <li>ASOS/AWOS ceilometers see only to <b>12,000 ft above the station</b>. Altostratus, cirrus and other high cloud is usually missing from the report even when present, and an empty sky group means &ldquo;no cloud below 12,000 ft&rdquo;.</li>
+      <li>Hill and mountain stations (e.g. KMWN, 1,917 m) sit in the free atmosphere, so their temperature and humidity also check the sounding directly.</li>
+    </ul>
+  </details>
+</section>
+
 <section class="gallery" aria-label="Predicted cloud types">
   <div class="gal-head">
     <h2>Cloud types most likely overhead</h2>

@@ -24,6 +24,32 @@ Station lat/lon are approximate and only used to look up the NWS forecast high.
   RAOB JSON API. A one-hour-old sounding is expected before the fetch succeeds, so later cron slots act as retries.
 * Afternoon high: NWS forecast (api.weather.gov) when available, else a crude 850 hPa mixing estimate. The slider overrides it.
 
+## METAR / ASOS observations
+
+For every sounding the fetcher also pulls surface reports from airports within `obs.radius_km` (default 120 km) whose time is within `obs.window_min` (default 60 min) of the sounding, and stores them in the same JSON file. Source: the Iowa Environmental Mesonet ASOS archive (any date, many stations per request). The NWS `tgftp` text files (e.g. `https://tgftp.nws.noaa.gov/data/observations/metar/stations/KIZG.TXT`) hold **only the latest report**, so they are used only as a fallback for stations the archive did not return while the sounding is still recent.
+
+What the page does with them:
+
+- Each cloud base (feet above the *station*) is converted to metres MSL and then to a **pressure level and environment temperature using the sounding**, so a mountain station such as KMWN (1,917 m) is placed correctly.
+- It is tested against the moist layers detected in the sounding (inside, or within a height tolerance) and shown as a check mark in the table, as filled/hollow triangles on the sky column and skew-T, and as a "METAR check" chip.
+- CB / TCU in the sky groups, and cloud types in the remarks (Canadian style `SC4AC2`), mark the matching cloud cards "in METAR".
+
+Limits: a METAR names cloud *type* only for CB/TCU. ASOS ceilometers see only to 12,000 ft above the station, so an empty sky group means "no cloud below 12,000 ft", not a clear sky, and mid/high cloud is mostly absent.
+
+```bash
+PYTHONPATH=src python -m cloudsonde.fetch --obs-only      # (re)pull observations for archived records
+PYTHONPATH=src python -m cloudsonde.fetch --no-obs        # skip them
+PYTHONPATH=src python -m cloudsonde.fetch --refresh-stations   # rebuild config/obs_stations.json
+```
+
+To check the layer detection against the observations over past days (it prints agreement with several RH-threshold settings):
+
+```bash
+PYTHONPATH=src python scripts/evaluate.py --start 20261125 --end 20261209 --stations GYX,CAR,ALB,OKX,BUF
+```
+
+The station list (`config/obs_stations.json`, built from the IEM network GeoJSON files) is cached and committed by the workflow; it is rebuilt after 90 days. Settings live under `"obs"` in `config/config.json`. Records archived before this feature get observations added automatically on the next scheduled run.
+
 ## How the prediction works
 
 See the "How it works" panel on the page. Short version: effective RH (water above -10 C, ice below) finds moist layers;

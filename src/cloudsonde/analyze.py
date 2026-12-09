@@ -12,6 +12,7 @@ from .layers import (classify_layer, contrail_potential, detect_layers, layer_co
 from .parcel import Env, parcel_analysis, scenario
 from .parse import Sounding
 from .rules import DEFAULT_RULES, GENERA, Rules, smoothstep
+from . import verify
 
 SCHEMA_VERSION = 1
 
@@ -159,7 +160,8 @@ def _headline(items, cover, prefix):
 
 # ------------------------------------------------------------------ main
 def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | None = None,
-            tmax_source: str | None = None, rules: Rules = DEFAULT_RULES, synthetic: bool = False) -> dict:
+            tmax_source: str | None = None, rules: Rules = DEFAULT_RULES, synthetic: bool = False,
+            obs: dict | None = None) -> dict:
     station_meta = station_meta or {}
     env = Env(snd)
     g = regular_grid(snd, rules)
@@ -308,6 +310,8 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
     keep = snd.p >= 100.0
     eff, rhw, rhi = effective_rh(snd.t[keep], snd.td[keep])
     valid = snd.valid
+    if obs is not None:
+        verify.annotate(obs, snd.p, snd.z, snd.t, snd.td, layer_out)
     meta = dict(
         schema=SCHEMA_VERSION,
         station=snd.station, name=station_meta.get("name"), lat=station_meta.get("lat"), lon=station_meta.get("lon"),
@@ -334,6 +338,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
                                 detail=layer_detail.get(gid, [])[:8]) for gid in GENERA},
         parcel_p=_r_arr(parcel_p, 0),
         scenarios=scen_out,
+        obs=obs,
     ))
 
 

@@ -217,3 +217,145 @@ def test_fetch_one_skips_bad_licence_and_video(tmp_path):
     dest = tmp_path / "x.jpg"
     got = m.fetch_one(S(), {"id": "x", "wiki": "X"}, dest)
     assert got["title"] == "B.jpg" and got["author"] == "Jane" and dest.read_bytes() == b"JPEGDATA"
+
+
+# ---------------------------------------------------------------- METAR / ASOS observations
+from cloudsonde import metar, verify                     # noqa: E402
+
+KIZG = "KIZG 091554Z AUTO VRB05KT 10SM BKN060 07/M03 A2994 RMK AO2 SLP143 T00671028 TSNO"
+
+
+def test_parse_metar_real_report_format():
+    o = metar.parse_metar(KIZG)
+    assert o.icao == "KIZG" and o.auto
+    assert o.sky == [dict(cover="BKN", base_ft=6000, type=None)] and o.ceiling_ft == 6000
+    assert (o.temp_c, o.dew_c) == (6.7, -2.8)                # tenths from the T group, not the rounded 07/M03
+    assert o.vis_sm == 10 and o.wind_dir is None and o.wind_kt == 5
+    assert o.slp_hpa == pytest.approx(1014.3)
+
+
+def test_parse_metar_types_vis_wx_and_obscuration():
+    o = metar.parse_metar("KABC 121153Z 18012KT 1 1/2SM -TSRA BKN030CB OVC080 22/20 A2990 RMK AO2 CB DSNT W SLP120")
+    assert o.vis_sm == 1.5 and o.wx == ["-TSRA"] and metar.wx_text(o.wx) == "light thunderstorm with rain"
+    assert o.sky[0]["type"] == "CB" and o.ceiling_ft == 3000
+    assert o.remark_flags == ["CB DSNT W"]                   # must not swallow the S of SLP120
+    f = metar.parse_metar("KMWN 091553Z 29035G48KT 1/4SM FG VV001 M05/M05 A2975 RMK AO2")
+    assert f.vv_ft == 100 and f.ceiling_ft == 100 and f.gust_kt == 48 and f.vis_sm == 0.25 and f.temp_c == -5
+
+
+def test_parse_metar_canadian_remark_cloud_types():
+    o = metar.parse_metar("CYQB 091200Z 24010KT 15SM SCT025 BKN100 M02/M06 A3005 RMK SC3AC4 SLP193")
+    assert [(t["code"], t["oktas"]) for t in o.remark_types] == [("SC", 3), ("AC", 4)]
+    assert not metar.parse_metar(KIZG).remark_types          # US remarks must not produce false types
+
+
+def test_parse_iem_csv_and_tgftp(monkeypatch):
+    rows = metar.parse_iem_csv("station,valid,metar\nIZG,2026-12-09 11:53," + KIZG.replace("091554", "091153") + "\nPWM,2026-12-09 11:53,M\n")
+    assert len(rows) == 1 and rows[0]["id"] == "IZG" and rows[0]["valid"] == datetime(2026, 12, 9, 11, 53, tzinfo=timezone.utc)
+
+    class R:
+        status_code = 200
+        text = "2026/12/09 15:54\n" + KIZG + "\n"
+    monkeypatch.setattr(metar, "_get", lambda *a, **k: R())
+    t = metar.fetch_tgftp("KIZG")
+    assert t["valid"] == datetime(2026, 12, 9, 15, 54, tzinfo=timezone.utc) and t["raw"].startswith("KIZG")
+
+
+CATALOG = [dict(id="IZG", name="Fryeburg", lat=43.99, lon=-70.95, elev_m=137.0, state="ME"),
+           dict(id="MWN", name="Mount Washington", lat=44.27, lon=-71.30, elev_m=1917.0, state="NH"),
+           dict(id="PWM", name="Portland", lat=43.65, lon=-70.31, elev_m=19.0, state="ME"),
+           dict(id="FAR", name="Far Away", lat=35.0, lon=-90.0, elev_m=100.0, state="TN")]
+
+
+def test_nearest_stations_radius_order_and_bearing():
+    near = metar.nearest_stations(CATALOG, 43.89, -70.25, radius_km=120)
+    assert [s["id"] for s in near] == ["PWM", "IZG", "MWN"]
+    assert near[0]["compass"] == "S" or near[0]["compass"] in ("SSE", "SE")
+    assert metar.icao_of("IZG") == "KIZG" and metar.icao_of("0B1") is None
+
+
+def test_collect_picks_report_nearest_12z(monkeypatch):
+    v = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    rows = [dict(id="PWM", valid=datetime(2026, 12, 9, 11, 53, tzinfo=timezone.utc), raw="KPWM 091153Z 24005KT 10SM FEW040 02/M01 A3001"),
+            dict(id="PWM", valid=datetime(2026, 12, 9, 11, 10, tzinfo=timezone.utc), raw="KPWM 091110Z 24005KT 10SM OVC040 02/M01 A3001"),
+            dict(id="IZG", valid=datetime(2026, 12, 9, 9, 53, tzinfo=timezone.utc), raw="KIZG 090953Z 00000KT 10SM CLR 00/M02 A3001")]   # 2 h away
+    monkeypatch.setattr(metar, "fetch_iem", lambda ids, t0, t1: rows)
+    out = metar.collect(43.89, -70.25, v, CATALOG, use_tgftp=False)
+    assert [s["id"] for s in out["stations"]] == ["PWM"]
+    assert out["stations"][0]["sky"][0]["cover"] == "FEW" and out["stations"][0]["dt_min"] == -7
+
+
+def test_pressure_conversion_and_layer_match(winter):
+    rec = analyze(winter, dict(lat=43.89, lon=-70.25))
+    L = rec["layers"][0]                                    # low deck 550-1325 m AGL, base ~940 hPa
+    base_ft = int((L["base_agl"] + 100) / 0.3048 // 100 * 100)
+    near = dict(id="PWM", icao="KPWM", name="Portland", lat=43.65, lon=-70.31, elev_m=winter.z[0], dist_km=26.0, bearing=190, compass="S",
+                sky=[dict(cover="BKN", base_ft=base_ft, type=None, oktas="5-7", word="broken")], clear=False, temp_c=-4.0, dew_c=-5.0,
+                vis_sm=6.0, ceiling_ft=base_ft, remark_types=[], remark_flags=[])
+    clr = dict(near, id="IZG", icao="KIZG", sky=[], clear=True, ceiling_ft=None)
+    blk = verify.annotate(dict(stations=[near, clr], source="test", notes=[]), winter.p, winter.z, winter.t, winter.td, rec["layers"])
+    lay = blk["stations"][0]["sky"][0]
+    assert lay["matched"] and lay["layer"] == 0
+    assert abs(lay["p"] - L["p_base"]) < 25 and lay["t_env"] is not None
+    assert blk["stations"][0]["verdict"] == "match"
+    assert blk["stations"][1]["verdict"] == "clear_miss"    # sounding has a saturated deck, station reports none
+    assert blk["summary"]["n"] == 2 and "1 of 2" in blk["summary"]["text"]
+
+
+def test_summit_station_height_uses_msl(winter):
+    """A station 1,900 m up: 100 ft above it is ~1,900 m MSL, not 30 m AGL of the sounding site."""
+    rec = analyze(winter, dict(lat=43.89, lon=-70.25))
+    st = dict(id="MWN", icao="KMWN", name="Mount Washington", lat=44.27, lon=-71.30, elev_m=1917.0, dist_km=94.0, bearing=300, compass="WNW",
+              sky=[], vv=None, clear=False, temp_c=-8.0, dew_c=-8.0, vis_sm=0.25, ceiling_ft=100, remark_types=[], remark_flags=[])
+    st["sky"] = [dict(cover="VV", base_ft=100, type=None, oktas="8", word="sky obscured")]
+    blk = verify.annotate(dict(stations=[st], source="t", notes=[]), winter.p, winter.z, winter.t, winter.td, rec["layers"])
+    lay = blk["stations"][0]["sky"][0]
+    assert lay["base_msl"] == pytest.approx(1917 + 30, abs=1) and lay["z_agl"] == pytest.approx(1947 - winter.z[0], abs=2)
+    assert blk["stations"][0]["in_cloud"] and "snd_at_station" in blk["stations"][0]
+
+
+def test_analyze_with_obs_is_json_safe(winter):
+    blk = dict(stations=[], source="test", notes=["none found"])
+    rec = analyze(winter, dict(lat=43.89, lon=-70.25), obs=blk)
+    json.dumps(rec, allow_nan=False)
+    assert rec["obs"]["summary"]["n"] == 0 and "No METAR" in rec["obs"]["summary"]["text"]
+
+
+def test_hill_station_above_layer_top_is_not_a_miss(winter):
+    rec = analyze(winter, dict(lat=43.89, lon=-70.25))
+    hill = dict(id="MWN", icao="KMWN", name="Mount Washington", lat=44.27, lon=-71.30, elev_m=1917.0, dist_km=94.0, bearing=300, compass="WNW",
+                sky=[], clear=True, temp_c=-7.0, dew_c=-12.0, vis_sm=10.0, ceiling_ft=None, remark_types=[], remark_flags=[])
+    blk = verify.annotate(dict(stations=[hill], source="t", notes=[]), winter.p, winter.z, winter.t, winter.td, rec["layers"])
+    assert blk["stations"][0]["verdict"] == "clear_ok"          # low deck tops out near 1,450 m MSL, below the summit
+
+
+def test_obs_backfill_into_archived_record(winter, monkeypatch):
+    from cloudsonde import fetch
+    rec = analyze(winter, dict(name="Gray", lat=43.89, lon=-70.25))
+    rows = [dict(id="PWM", valid=datetime(2026, 12, 9, 11, 53, tzinfo=timezone.utc), raw="KPWM 091153Z 24005KT 10SM OVC030 02/M01 A3001")]
+    monkeypatch.setattr(metar, "fetch_iem", lambda ids, t0, t1: rows)
+    assert fetch.refresh_obs_in_record(rec, dict(obs=dict(use_tgftp=False)), CATALOG)
+    assert rec["obs"]["stations"][0]["id"] == "PWM" and rec["obs"]["summary"]["n"] == 1
+    json.dumps(rec, allow_nan=False)
+
+
+def test_humid_but_undetected_cloud_is_a_near_miss(winter):
+    """Observed cloud where the sounding reads humid-but-below-threshold is 'near', not 'miss'; a dry level is a miss."""
+    rec = analyze(winter, dict(lat=43.89, lon=-70.25))
+    z_between = (rec["layers"][0]["top_agl"] + rec["layers"][1]["base_agl"]) / 2.0      # dry air between the low and mid decks
+    ft_dry = int(z_between / 0.3048 // 100 * 100)
+    st = dict(id="PWM", icao="KPWM", name="Portland", lat=43.65, lon=-70.31, elev_m=winter.z[0], dist_km=26.0, bearing=190, compass="S",
+              sky=[dict(cover="OVC", base_ft=ft_dry, type=None, oktas="8", word="overcast")], clear=False, temp_c=-3.0, dew_c=-5.0,
+              vis_sm=10.0, ceiling_ft=ft_dry, remark_types=[], remark_flags=[])
+    blk = verify.annotate(dict(stations=[st], source="t", notes=[]), winter.p, winter.z, winter.t, winter.td, rec["layers"])
+    assert blk["stations"][0]["verdict"] in ("miss", "near")
+    # shift the report so the sounding is humid but not inside a detected layer: force by raising the layer-detection bar
+    import copy
+    fake = copy.deepcopy(rec["layers"])
+    for L in fake:
+        L["base_agl"], L["top_agl"] = L["base_agl"] + 3000.0, L["top_agl"] + 3000.0      # pretend the layers were elsewhere
+    ft_low = int(rec["layers"][0]["base_agl"] / 0.3048 // 100 * 100) + 300
+    st2 = dict(st, sky=[dict(cover="OVC", base_ft=ft_low, type=None, oktas="8", word="overcast")], ceiling_ft=ft_low)
+    blk2 = verify.annotate(dict(stations=[st2], source="t", notes=[]), winter.p, winter.z, winter.t, winter.td, fake)
+    assert blk2["stations"][0]["verdict"] == "near" and blk2["summary"]["n_near"] == 1
+    assert "humid but below the layer threshold" in blk2["summary"]["text"]
