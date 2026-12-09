@@ -1,11 +1,43 @@
 {
- "updated": "2026-12-09T16:29:45Z",
+ "updated": "2026-12-09T16:32:57Z",
  "default_station": "GYX",
  "stations": {
+  "ALB": {
+   "name": "Albany, NY",
+   "lat": 42.69,
+   "lon": -73.83,
+   "runs": [
+    "2026120912"
+   ]
+  },
+  "BUF": {
+   "name": "Buffalo, NY",
+   "lat": 42.94,
+   "lon": -78.74,
+   "runs": [
+    "2026120912"
+   ]
+  },
+  "CAR": {
+   "name": "Caribou, ME",
+   "lat": 46.87,
+   "lon": -68.02,
+   "runs": [
+    "2026120912"
+   ]
+  },
   "GYX": {
    "name": "Gray, ME",
    "lat": 43.89,
    "lon": -70.25,
+   "runs": [
+    "2026120912"
+   ]
+  },
+  "OKX": {
+   "name": "Upton, NY",
+   "lat": 40.87,
+   "lon": -72.86,
    "runs": [
     "2026120912"
    ]
