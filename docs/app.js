@@ -163,10 +163,14 @@
   const NOTABLE = .4;                                      // at or above this a tag is named in labels ("possibly ...")
   const LABEL_SKIP = new Set(['opacus', 'translucidus']);
   const cap1 = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  function wrapText(str, n) { // greedy word wrap
+    const out = []; let cur = '';
+    str.split(' ').forEach(w => { if (cur && (cur + ' ' + w).length > n) { out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; });
+    if (cur) out.push(cur); return out;
+  }
   const union = a => 1 - a.reduce((q, x) => q * (1 - clamp(x, 0, 1)), 1);
   const tagsOf = (L, gid) => (L.tags || []).filter(t => t.genus === gid && !t.default);
   function layerLabel(L) { const g = topGenus(L); return L.label || (state.cat[g] || {}).name || g; }
-  function labelAbbrs(tags) { return tags.filter(t => t.score >= NOTABLE && !LABEL_SKIP.has(t.id)).sort((a, b) => b.score - a.score).map(t => (state.var[t.id] || {}).abbr || t.id); }
   function varStats() { // tag id -> { am[], pm[], amP, pmP, items[] } using the same AM / PM definitions as the genus cards
     const d = state.data, pmS = d.scenarios[state.k], out = {};
     const add = (t, a, p, where) => { const o = out[t.id] || (out[t.id] = { am: [], pm: [], items: [] }); if (a) o.am.push(a); if (p) o.pm.push(p); o.items.push(Object.assign({ t, p: Math.max(a, p) }, where)); };
@@ -307,7 +311,7 @@
     layers().slice().sort((a, b) => yOf(a.p_base) - yOf(b.p_base)).reverse().forEach(L => {
       const gid = topGenus(L), c = state.cat[gid]; if (!c) return;
       const ymid = (yOf(L.p_top) + yOf(L.p_base)) / 2; let y = ymid; if (Math.abs(y - lastY) < 14) y = lastY - 14; lastY = y;
-      const txt = `${c.abbr} ${km(L.base_agl)}-${km(L.top_agl)} km`;
+      const txt = `${cap1(layerLabel(L))} ${km(L.base_agl)}-${km(L.top_agl)} km`;
       el('rect', { x: SK.L + 6, y: y - 9, width: txt.length * 5.9 + 10, height: 15, rx: 3, fill: P.lblBg, 'fill-opacity': P.lblOp, stroke: famColor(L.family), 'stroke-opacity': .7 }, lab);
       el('text', { x: SK.L + 11, y: y + 2.5, 'font-size': 10.5, fill: P.lblTxt }, lab).textContent = txt;
     });
@@ -524,14 +528,15 @@
       it.g = g;
     });
 
-    // labels (stacked so they never overlap)
+    // labels: full cloud name (wrapped) over its height range, stacked so they never overlap
     const lab = el('g', {}, svg); let last = 1e9;
     items.slice().sort((a, b) => ((a.yb + a.yt) / 2) - ((b.yb + b.yt) / 2)).reverse().forEach(it => {
-      let y = (it.yb + it.yt) / 2; if (last - y < 15) y = last - 15; last = y;
-      const ab = labelAbbrs(it.L ? tagsOf(it.L, it.id) : ((sc.cloud && sc.cloud.tags) || []).filter(t => t.genus === it.id));
-      const txt = `${state.cat[it.id].abbr}${ab.length ? ' ' + ab.join('/') : ''} ${kft(it.z0)}-${kft(it.z1)} kft`;
-      el('rect', { x: CO.sx0 + 4, y: y - 10, width: txt.length * 5.8 + 10, height: 15, rx: 3, fill: '#0a0f14', 'fill-opacity': .78, stroke: it.conv ? famColor('convective') : famColor(state.cat[it.id].family), 'stroke-opacity': .8 }, lab);
-      el('text', { x: CO.sx0 + 9, y: y + 1.5, 'font-size': 10, fill: '#e8eef4' }, lab).textContent = txt;
+      const name = cap1(it.L ? layerLabel(it.L) : ((sc.genera[it.id] && sc.genera[it.id].label) || state.cat[it.id].name));
+      const lines = wrapText(name, 32).concat(`${kft(it.z0)}-${kft(it.z1)} kft`), lh = 12.5, hgt = lines.length * lh + 4;
+      let y = (it.yb + it.yt) / 2; if (y + hgt / 2 > last - 2) y = last - 2 - hgt / 2; last = y - hgt / 2;
+      const w = Math.max(...lines.map(l => l.length)) * 5.6 + 10;
+      el('rect', { x: CO.sx0 + 4, y: y - hgt / 2, width: w, height: hgt, rx: 3, fill: '#0a0f14', 'fill-opacity': .78, stroke: it.conv ? famColor('convective') : famColor(state.cat[it.id].family), 'stroke-opacity': .8 }, lab);
+      lines.forEach((l, i) => { const t = el('text', { x: CO.sx0 + 9, y: y - hgt / 2 + 12 + i * lh, 'font-size': 10, fill: i === lines.length - 1 ? '#b9c6d3' : '#e8eef4' }, lab); t.textContent = l; });
     });
     if (!items.length) el('text', { x: (CO.sx0 + CO.sx1) / 2, y: (CO.T + CO.B) / 2, 'text-anchor': 'middle', 'font-size': 13, fill: '#e8eef4', 'fill-opacity': .85 }, svg).textContent = 'No cloud layers indicated';
 
