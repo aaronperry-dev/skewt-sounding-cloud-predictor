@@ -686,7 +686,7 @@
       const gid = topGenus(L), c = state.cat[gid] || { name: gid };
       const dot = h('span', { class: 'dot' }); dot.style.background = famColor(L.family);
       const tr = h('tr', { class: state.hl === i ? 'sel' : '', onclick: () => { state.hl = state.hl === i ? null : i; renderAll(true); } },
-        h('td', {}, dot, c.name), h('td', { text: `${km(L.base_agl)}-${km(L.top_agl)}` }),
+        h('td', {}, dot, c.name, L.capped_humid ? h('span', { class: 'muted', text: ' (under inversion)', title: 'Humid but below the 85% layer threshold, capped by an inversion; treated as a probable deck because radiosonde humidity often reads low in cloud.' }) : null), h('td', { text: `${km(L.base_agl)}-${km(L.top_agl)}` }),
         h('td', { text: `${L.t_base.toFixed(0)}/${L.t_top.toFixed(0)}` }), h('td', { text: L.t_mid < -5 ? `${L.rhw_peak}/${L.rhi_peak}%` : `${L.rhw_peak}%` }), h('td', { text: pct(L.prob) }), h('td', { text: pct(L.cover) }),
         h('td', { text: L.wind_kt == null ? '-' : `${Math.round(L.wind_dir)}°/${Math.round(L.wind_kt)}` }));
       tr.title = L.reasons.join('\n'); return tr;

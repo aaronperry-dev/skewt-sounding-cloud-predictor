@@ -359,3 +359,32 @@ def test_humid_but_undetected_cloud_is_a_near_miss(winter):
     blk2 = verify.annotate(dict(stations=[st2], source="t", notes=[]), winter.p, winter.z, winter.t, winter.td, fake)
     assert blk2["stations"][0]["verdict"] == "near" and blk2["summary"]["n_near"] == 1
     assert "humid but below the layer threshold" in blk2["summary"]["text"]
+
+
+# ---------------------------------------------------------------- inversion-capped humid layer
+def _bump_profile(inversion: bool):
+    from cloudsonde.parse import Sounding
+    z = np.arange(0.0, 9001.0, 100.0)
+    t = 2.0 - 6.0 * z / 1000.0
+    if inversion:
+        t = t + 8.0 * np.clip((z - 1800.0) / 400.0, 0.0, 1.0)          # inversion: air at 2.2 km is warmer than at 1.6 km
+    rh = 55.0 + 27.0 * np.exp(-((z - 1600.0) / 260.0) ** 2) - 20.0 * np.clip((z - 2200.0) / 500.0, 0.0, 1.0)
+    rh = np.clip(rh, 25.0, 99.0)
+    e = rh / 100.0 * 6.1094 * np.exp(17.625 * t / (243.04 + t))
+    ln = np.log(e / 6.1094)
+    td = 243.04 * ln / (17.625 - ln)
+    p = 1000.0 * np.exp(-z / 8000.0)
+    return Sounding("TST", datetime(2026, 12, 9, 12, tzinfo=timezone.utc), p, z + 100.0, t, td, np.full_like(z, 270.0), np.full_like(z, 15.0), "test")
+
+
+def test_humid_layer_under_inversion_becomes_probable_stratocumulus():
+    rec = analyze(_bump_profile(True), dict(lat=44.0, lon=-70.0))
+    capped = [L for L in rec["layers"] if L["capped_humid"]]
+    assert len(capped) == 1
+    L = capped[0]
+    assert L["rh_peak"] < 85 and 1000 < L["base_agl"] < 1800 and L["family"] == "low"
+    assert 0.2 < L["prob"] < 0.9 and set(L["genera"]) <= {"st", "sc", "ns"}
+
+
+def test_same_humid_bump_without_inversion_is_not_a_layer():
+    assert not [L for L in analyze(_bump_profile(False), dict(lat=44.0, lon=-70.0))["layers"] if L["capped_humid"]]

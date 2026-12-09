@@ -94,27 +94,62 @@ def detect_layers(g, rules: Rules):
             merged.append(r)
     dz = rules.grid_dz_m
     layers = []
+
+    def make(i0, i1, peak, capped):
+        seg = rh_s[i0:i1 + 1]
+        thick = (i1 - i0) * dz + dz            # inclusive of both end bins
+        if thick < rules.min_thickness_m and peak < 97.0:
+            return
+        base = float(g["z"][i0])
+        top = float(g["z"][i1])
+        layers.append(dict(
+            i0=i0, i1=i1, base_agl=base, top_agl=top + dz / 2 if top > base else base + dz,
+            thick=float(thick), t_base=float(g["t"][i0]), t_top=float(g["t"][i1]), t_mid=float(np.nanmean(g["t"][i0:i1 + 1])),
+            p_base=float(g["p"][i0]), p_top=float(g["p"][i1]),
+            rh_peak=peak, rh_mean=float(np.nanmean(seg)),
+            rhw_peak=float(np.nanmax(rhw[i0:i1 + 1])), rhi_peak=float(np.nanmax(rhi[i0:i1 + 1])),
+            surface_based=bool(base <= rules.surface_based_m), capped_humid=capped,
+        ))
+
     for i0, i1 in merged:
         seg = rh_s[i0:i1 + 1]
         peak = float(np.nanmax(seg))
         core = np.where(seg >= rules.rh_cloud)[0]
         if len(core):                       # geometry from the saturated core, not the humid fringe
             i0, i1 = i0 + int(core[0]), i0 + int(core[-1])
-            seg = rh_s[i0:i1 + 1]
-        thick = (i1 - i0) * dz + dz            # inclusive of both end bins
-        if thick < rules.min_thickness_m and peak < 97.0:
+        make(i0, i1, peak, False)
+
+    # humid maxima under an inversion that never reach rh_edge (see Rules.capped_*)
+    look = int(round(600.0 / dz))
+    taken = [(a, b) for a, b in merged]
+    cands = []
+    for k in range(1, len(rh_s) - 1):
+        v = rh_s[k]
+        if g["z"][k] > rules.capped_max_base_m:
+            break
+        if not np.isfinite(v) or v < rules.capped_rh_min or v >= rules.rh_edge:
             continue
-        base = float(g["z"][i0])
-        top = float(g["z"][i1])
-        t_mid = float(np.nanmean(g["t"][i0:i1 + 1]))
-        layers.append(dict(
-            i0=i0, i1=i1, base_agl=base, top_agl=top + dz / 2 if top > base else base + dz,
-            thick=float(thick), t_base=float(g["t"][i0]), t_top=float(g["t"][i1]), t_mid=t_mid,
-            p_base=float(g["p"][i0]), p_top=float(g["p"][i1]),
-            rh_peak=peak, rh_mean=float(np.nanmean(seg)),
-            rhw_peak=float(np.nanmax(rhw[i0:i1 + 1])), rhi_peak=float(np.nanmax(rhi[i0:i1 + 1])),
-            surface_based=bool(base <= rules.surface_based_m),
-        ))
+        if not (v >= rh_s[k - 1] and v >= rh_s[k + 1]):
+            continue
+        above = rh_s[k + 1:k + 1 + look]
+        above = above[np.isfinite(above)]
+        if not len(above) or above.min() > v - rules.capped_drop:
+            continue
+        if np.nanmax(g["t"][k:k + 1 + look]) - g["t"][k] < rules.capped_inv_c:
+            continue
+        a = k
+        while a > 0 and np.isfinite(rh_s[a - 1]) and rh_s[a - 1] >= v - 8.0:
+            a -= 1
+        b = k
+        while b < len(rh_s) - 1 and np.isfinite(rh_s[b + 1]) and rh_s[b + 1] >= v - 8.0:
+            b += 1
+        cands.append((float(v), a, b))
+    for v, a, b in sorted(cands, reverse=True):
+        if any(not (b < x0 - gap or a > x1 + gap) for x0, x1 in taken):
+            continue
+        taken.append((a, b))
+        make(a, b, v, True)
+    layers.sort(key=lambda L: L["base_agl"])
     # stability diagnostics
     for L in layers:
         i0, i1 = L["i0"], L["i1"]
@@ -163,6 +198,9 @@ def classify_layer(L, rules: Rules):
     unstable_s = smoothstep(L["gamma_ratio"], 0.85, 1.05)
     rh_txt = f"peak RH {L['rhw_peak']:.0f}% (water)" + (f" / {L['rhi_peak']:.0f}% (ice)" if L["t_mid"] < -5 else "")
     reasons = [f"Moist layer {_km(base)}-{_km(L['top_agl'])} AGL, {thick:,.0f} m thick, mean T {L['t_mid']:.0f} C, {rh_txt}"]
+    if L.get("capped_humid"):
+        reasons.append(f"Humid layer under a +{L['inv_c']:.1f} C inversion: radiosonde humidity often reads low inside cloud, "
+                       f"so this is treated as a probable deck although RH stays below {rules.rh_edge:.0f}%")
     w: dict[str, float] = {}
     if L["surface_based"]:
         w_fog = 1.0 - smoothstep(thick, 150.0, 450.0)
@@ -219,11 +257,15 @@ def classify_layer(L, rules: Rules):
 
 
 def layer_probability(L, rules: Rules) -> float:
+    if L.get("capped_humid"):
+        return logistic((L["rh_peak"] - rules.capped_center) / rules.capped_scale)
     return logistic((L["rh_peak"] - rules.rh_cloud) / rules.logistic_scale)
 
 
 def layer_cover(L, rules: Rules) -> float:
     """Expected sky-cover fraction from the peak RH (Sundqvist-style) times layer probability."""
+    if L.get("capped_humid"):
+        return float(np.clip((L["rh_peak"] - rules.capped_cover_floor) / 20.0, 0.0, 1.0) * layer_probability(L, rules))
     rhc = rules.sundqvist_rhc
     c = 1.0 - np.sqrt(max(0.0, (100.0 - L["rh_peak"]) / (100.0 - rhc)))
     return float(np.clip(c, 0.0, 1.0) * layer_probability(L, rules))

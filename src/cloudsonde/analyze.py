@@ -196,7 +196,7 @@ def analyze(snd: Sounding, station_meta: dict | None = None, tmax_c: float | Non
             wind_kt=_r(L["wind_kt"], 0), wind_dir=_r(L["wind_dir"], 0),
             family=fam, prob=_r(pl, 2), cover=_r(cov, 2), persistence=_r(pers, 2),
             genera={k: _r(v, 2) for k, v in w.items()}, reasons=reasons,
-            surface_based=L["surface_based"],
+            surface_based=L["surface_based"], capped_humid=bool(L.get("capped_humid")),
         ))
 
     layer_genus_p = {gid: _union([p for p, _ in lst]) for gid, lst in by_genus_layers.items()}

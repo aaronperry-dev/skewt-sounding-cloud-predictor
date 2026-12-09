@@ -29,11 +29,15 @@ from cloudsonde.analyze import analyze         # noqa: E402
 from cloudsonde.rules import DEFAULT_RULES     # noqa: E402
 
 RULESETS = {
-    "default  (edge 85 / core 90)": DEFAULT_RULES,
-    "edge 82 / core 87": replace(DEFAULT_RULES, rh_edge=82.0, rh_cloud=87.0),
-    "edge 80 / core 85": replace(DEFAULT_RULES, rh_edge=80.0, rh_cloud=85.0),
-    "edge 78 / core 82": replace(DEFAULT_RULES, rh_edge=78.0, rh_cloud=82.0),
+    "no capped-layer rule":          replace(DEFAULT_RULES, capped_rh_min=999.0),
+    "capped, centre 80":             replace(DEFAULT_RULES, capped_center=80.0),
+    "capped, centre 77":             replace(DEFAULT_RULES, capped_center=77.0),
+    "capped, centre 83 (default)":   DEFAULT_RULES,
+    "capped, min 68 / centre 77":    replace(DEFAULT_RULES, capped_rh_min=68.0, capped_center=77.0),
+    "capped, drop 10 / inv 0.5":     replace(DEFAULT_RULES, capped_drop=10.0, capped_inv_c=0.5),
+    "plain edge 80 / core 85":       replace(DEFAULT_RULES, capped_rh_min=999.0, rh_edge=80.0, rh_cloud=85.0),
 }
+BASE = "no capped-layer rule"
 
 
 def main() -> int:
@@ -71,8 +75,8 @@ def main() -> int:
                 o = rec["obs"]
                 rows[name].append((o["summary"]["obs_cover"], o["summary"]["pred_cover_low"], o["summary"]["n_match"] + o["summary"]["n_clear_ok"],
                                    o["summary"]["n_near"], o["summary"]["n_miss"] + o["summary"]["n_clear_miss"], o["summary"]["n"]))
-            print(f"{dt:%Y%m%d} {stn}: {len(obs['stations'])} reports, obs cover {rows['default  (edge 85 / core 90)'][-1][0]:.2f}, "
-                  f"predicted {rows['default  (edge 85 / core 90)'][-1][1]:.2f}", file=sys.stderr)
+            print(f"{dt:%Y%m%d} {stn}: {len(obs['stations'])} reports, obs cover {rows[BASE][-1][0]:.2f}, "
+                  f"predicted {rows[BASE][-1][1]:.2f}", file=sys.stderr)
         d += timedelta(days=1)
         days += 1
     print(f"\n{n_days} station-days with >= {args.min_obs} nearby reports ({args.start}-{args.end}), cloudy = cover >= {args.cloudy}\n")

@@ -120,6 +120,7 @@
       <ol>
         <li>The profile is interpolated to 50 m steps above ground. An <b>effective RH</b> is formed: RH over water for T &ge; -10 &deg;C, and RH over ice (rescaled to match at -10 &deg;C) for colder air, so one threshold serves liquid and ice clouds.</li>
         <li>Runs where effective RH &ge; 85% are merged into layers; the saturated core (&ge; 90%) sets base and top. Layer probability is a logistic function of peak RH; cover follows a Sundqvist-style RH-to-cloud-fraction curve.</li>
+        <li>Radiosonde humidity often reads 5-20 points low inside cloud, so a <b>humid maximum (&ge; 72%) just under an inversion</b>, where RH falls by 15+ points within 600 m, is also kept as a layer with a lower probability. Checked against METAR cover on 74 station-days; the effect is modest.</li>
         <li>Each layer is typed from its height, temperature, thickness, the lapse rate inside it compared with the moist-adiabatic rate, a capping inversion above it, and mixing below it.</li>
         <li>For daytime cumulus a <b>mixed-layer parcel</b> is heated to the chosen afternoon high and lifted. Cumulus form when the thermal top is above the parcel's LCL; depth, top temperature and CAPE give humilis / mediocris / congestus / cumulonimbus.</li>
         <li>Layer clouds are assumed to persist into the afternoon by a fixed factor per type (fog mostly burns off, stratus thins).</li>

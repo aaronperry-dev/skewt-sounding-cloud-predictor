@@ -24,6 +24,10 @@ Station lat/lon are approximate and only used to look up the NWS forecast high.
   RAOB JSON API. A one-hour-old sounding is expected before the fetch succeeds, so later cron slots act as retries.
 * Afternoon high: NWS forecast (api.weather.gov) when available, else a crude 850 hPa mixing estimate. The slider overrides it.
 
+## Inversion-capped humid layers
+
+Comparing against METAR showed that radiosonde humidity can peak at 80-85% inside a real stratocumulus deck. The `capped_*` settings in `src/cloudsonde/rules.py` keep a humid local maximum (>= 72% effective RH) as a probable layer when RH drops 15+ points within 600 m above it and an inversion caps it. `scripts/evaluate.py` scores such settings against observations; on 74 station-days (25 Nov - 9 Dec 2026, five northeast stations) it cut the cover bias from -0.08 to about -0.04 with no extra false alarms. That is a small sample from one regime, so treat the numbers as indicative.
+
 ## METAR / ASOS observations
 
 For every sounding the fetcher also pulls surface reports from airports within `obs.radius_km` (default 120 km) whose time is within `obs.window_min` (default 60 min) of the sounding, and stores them in the same JSON file. Source: the Iowa Environmental Mesonet ASOS archive (any date, many stations per request). The NWS `tgftp` text files (e.g. `https://tgftp.nws.noaa.gov/data/observations/metar/stations/KIZG.TXT`) hold **only the latest report**, so they are used only as a fallback for stations the archive did not return while the sounding is still recent.

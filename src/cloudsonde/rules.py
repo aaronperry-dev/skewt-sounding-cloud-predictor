@@ -54,6 +54,15 @@ class Rules:
     high_base_m: float = 6000.0        # base height above which a layer is "high"
     ml_min_depth_hpa: float = 25.0     # minimum mixed-layer depth for moisture averaging
     thermal_min_m: float = 150.0       # thermals shallower than this do not make clouds
+    # Inversion-capped humid layers: radiosonde humidity often reads 5-20 points low inside cloud, so a humid
+    # local maximum just under an inversion is treated as a likely deck even though it stays below rh_edge.
+    capped_rh_min: float = 72.0        # smoothed effective RH of the local maximum must reach this (set > 100 to disable)
+    capped_drop: float = 15.0          # ...and RH must fall by this much within 600 m above it
+    capped_inv_c: float = 1.0          # ...under an inversion at least this strong (C within 600 m above)
+    capped_center: float = 83.0        # layer probability is 50% at this peak RH
+    capped_scale: float = 4.0          # RH points per logistic e-fold
+    capped_cover_floor: float = 65.0   # cover = (peak - floor) / 20, times probability
+    capped_max_base_m: float = 5000.0  # only look below this height AGL
     n_scenarios: int = 31              # daytime-heating scenarios: +0 ... +30 F
     iss_temp_c: float = -38.0          # contrail-capable temperature
     persistence: dict = field(default_factory=lambda: dict(PERSISTENCE))
