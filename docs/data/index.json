@@ -1,0 +1,14 @@
+{
+ "updated": "2026-12-09T16:29:45Z",
+ "default_station": "GYX",
+ "stations": {
+  "GYX": {
+   "name": "Gray, ME",
+   "lat": 43.89,
+   "lon": -70.25,
+   "runs": [
+    "2026120912"
+   ]
+  }
+ }
+}

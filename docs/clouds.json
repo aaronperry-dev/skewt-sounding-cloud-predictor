@@ -1,0 +1,205 @@
+{
+  "families": {
+    "low": {
+      "label": "Low",
+      "color": "#3182bd"
+    },
+    "mid": {
+      "label": "Middle",
+      "color": "#31a354"
+    },
+    "high": {
+      "label": "High",
+      "color": "#756bb1"
+    },
+    "convective": {
+      "label": "Convective",
+      "color": "#e6550d"
+    },
+    "special": {
+      "label": "Special",
+      "color": "#969696"
+    }
+  },
+  "clouds": [
+    {
+      "id": "fog",
+      "name": "Fog / mist",
+      "abbr": "FG",
+      "family": "special",
+      "wiki": "Fog",
+      "glyph": "fog",
+      "look": "A grey veil right at the ground; visibility drops below 1 km.",
+      "signal": "Saturation reaches the surface in a shallow layer (temperature-dewpoint spread near zero).",
+      "typical": "0 - 0.3 km"
+    },
+    {
+      "id": "st",
+      "name": "Stratus",
+      "abbr": "ST",
+      "family": "low",
+      "wiki": "Stratus cloud",
+      "glyph": "sheet",
+      "look": "A flat, featureless grey sheet; may give drizzle or fine snow grains.",
+      "signal": "Stable, stratified moist layer under 2 km with little vertical mixing or capping.",
+      "typical": "0 - 2 km",
+      "wmo": "https://cloudatlas.wmo.int/en/stratus-st.html"
+    },
+    {
+      "id": "sc",
+      "name": "Stratocumulus",
+      "abbr": "SC",
+      "family": "low",
+      "wiki": "Stratocumulus cloud",
+      "glyph": "puffs",
+      "look": "Lumpy grey-white rolls or patches with gaps; very common in cold, cloudy weather.",
+      "signal": "Moist layer capped by an inversion, with well-mixed air below the base and near-moist-adiabatic lapse rate inside.",
+      "typical": "0.3 - 2 km",
+      "wmo": "https://cloudatlas.wmo.int/en/stratocumulus-sc.html"
+    },
+    {
+      "id": "ns",
+      "name": "Nimbostratus",
+      "abbr": "NS",
+      "family": "low",
+      "wiki": "Nimbostratus cloud",
+      "glyph": "deep",
+      "look": "Thick, dark, shapeless layer that blots out the sun; steady rain or snow.",
+      "signal": "A saturated layer several km deep, from low levels well into the mid troposphere.",
+      "typical": "0.5 - 6 km (deep)",
+      "wmo": "https://cloudatlas.wmo.int/en/nimbostratus-ns.html"
+    },
+    {
+      "id": "as",
+      "name": "Altostratus",
+      "abbr": "AS",
+      "family": "mid",
+      "wiki": "Altostratus cloud",
+      "glyph": "sheet",
+      "look": "Grey-blue sheet through which the sun shows as a dim, watery disc; no halo.",
+      "signal": "Thick, stable moist layer with a base between 2 and 6 km.",
+      "typical": "2 - 6 km",
+      "wmo": "https://cloudatlas.wmo.int/en/altostratus-as.html"
+    },
+    {
+      "id": "ac",
+      "name": "Altocumulus",
+      "abbr": "AC",
+      "family": "mid",
+      "wiki": "Altocumulus cloud",
+      "glyph": "puffs",
+      "look": "White-grey patches or rolls in a sheet; cloudlets about a fist wide at arm's length.",
+      "signal": "Thin moist layer (under ~1 km) in the middle troposphere.",
+      "typical": "2 - 6 km",
+      "wmo": "https://cloudatlas.wmo.int/en/altocumulus-ac.html"
+    },
+    {
+      "id": "acc",
+      "name": "Altocumulus castellanus",
+      "abbr": "ACC",
+      "family": "mid",
+      "wiki": "Altocumulus castellanus cloud",
+      "glyph": "turrets",
+      "look": "Small turrets rising from a common base in mid levels, like battlements.",
+      "signal": "Conditionally unstable mid-level layer; a warning sign for afternoon convection in warm seasons.",
+      "typical": "2.5 - 6 km",
+      "wmo": "https://cloudatlas.wmo.int/en/altocumulus-ac.html"
+    },
+    {
+      "id": "ci",
+      "name": "Cirrus",
+      "abbr": "CI",
+      "family": "high",
+      "wiki": "Cirrus cloud",
+      "glyph": "wisps",
+      "look": "Thin white wisps, hooks and streaks of ice crystals; high and fibrous.",
+      "signal": "Thin layer at ice saturation, colder than about -35 C.",
+      "typical": "6 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cirrus-ci.html"
+    },
+    {
+      "id": "cs",
+      "name": "Cirrostratus",
+      "abbr": "CS",
+      "family": "high",
+      "wiki": "Cirrostratus cloud",
+      "glyph": "sheet-high",
+      "look": "A pale milky veil over the sky that often produces a halo around the sun or moon.",
+      "signal": "Deep, ice-saturated high layer; often the first sign of an approaching warm front.",
+      "typical": "6 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cirrostratus-cs.html"
+    },
+    {
+      "id": "cc",
+      "name": "Cirrocumulus",
+      "abbr": "CC",
+      "family": "high",
+      "wiki": "Cirrocumulus cloud",
+      "glyph": "grain",
+      "look": "Tiny white grains or ripples, with no shading, in a high thin layer.",
+      "signal": "High ice-cloud layer with some instability or shear-driven overturning.",
+      "typical": "6 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cirrocumulus-cc.html"
+    },
+    {
+      "id": "cu_hum",
+      "name": "Fair-weather cumulus",
+      "abbr": "CU",
+      "family": "convective",
+      "wiki": "Cumulus humilis cloud",
+      "glyph": "cu-small",
+      "look": "Small, flat-based cotton puffs wider than tall; they stay shallow.",
+      "signal": "Heated thermals just reach the lifting condensation level and are capped soon after.",
+      "typical": "0.5 - 3 km base",
+      "wmo": "https://cloudatlas.wmo.int/en/cumulus-cu.html"
+    },
+    {
+      "id": "cu_med",
+      "name": "Cumulus mediocris",
+      "abbr": "CU",
+      "family": "convective",
+      "wiki": "Cumulus mediocris cloud",
+      "glyph": "cu-mid",
+      "look": "Cauliflower puffs about as tall as wide, with sharp outlines and flat bases.",
+      "signal": "Moderate depth between the cloud base and where the parcel loses buoyancy (roughly 0.6 - 2 km).",
+      "typical": "0.5 - 4 km base",
+      "wmo": "https://cloudatlas.wmo.int/en/cumulus-cu.html"
+    },
+    {
+      "id": "cg",
+      "name": "Towering cumulus",
+      "abbr": "TCU",
+      "family": "convective",
+      "wiki": "Cumulus congestus cloud",
+      "glyph": "cu-tall",
+      "look": "Tall, cauliflower towers with dark bases; showers possible.",
+      "signal": "Deep positively buoyant layer (2 - 3+ km) whose top has not yet glaciated.",
+      "typical": "0.5 - 8 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cumulus-cu.html"
+    },
+    {
+      "id": "cb",
+      "name": "Cumulonimbus",
+      "abbr": "CB",
+      "family": "convective",
+      "wiki": "Cumulonimbus cloud",
+      "glyph": "cb",
+      "look": "Massive tower with an icy anvil top; thunderstorms, hail, strong gusts or snow squalls.",
+      "signal": "Substantial CAPE with an equilibrium level colder than about -20 C.",
+      "typical": "0.5 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cumulonimbus-cb.html"
+    },
+    {
+      "id": "contrail",
+      "name": "Persistent contrails",
+      "abbr": "CTRL",
+      "family": "special",
+      "wiki": "Contrail",
+      "glyph": "contrail",
+      "look": "Straight white trails behind aircraft that linger and spread into cirrus-like sheets.",
+      "signal": "Ice-supersaturated air colder than about -38 C between roughly 150 and 450 hPa.",
+      "typical": "8 - 12 km",
+      "wmo": "https://cloudatlas.wmo.int/en/cirrus-ci.html"
+    }
+  ]
+}

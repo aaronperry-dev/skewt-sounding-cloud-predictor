@@ -1,0 +1,625 @@
+/* Cloud Sounding Viewer - front end (no dependencies).
+ * Reads data/index.json + data/runs/<run>/<STN>.json produced by the Python back end.
+ */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ utilities
+  const $ = (s, r) => (r || document).querySelector(s);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in (attrs || {})) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const k in (props || {})) {
+      if (k === 'class') e.className = props[k];
+      else if (k === 'text') e.textContent = props[k];
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), props[k]);
+      else e.setAttribute(k, props[k]);
+    }
+    kids.forEach(c => c != null && e.append(c));
+    return e;
+  }
+  const km = m => (m / 1000).toFixed(1);
+  const ft = m => Math.round(m * 3.28084 / 100) * 100;
+  const kft = m => (m * 3.28084 / 1000).toFixed(1);
+  const cToF = c => c * 9 / 5 + 32;
+  const pct = x => Math.round(x * 100) + '%';
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const rng = seed => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+
+  const state = { index: null, catalog: null, cat: {}, fam: {}, stn: null, run: null, data: null,
+                  k: 0, mode: 'am', sel: null, credits: {}, hl: null };
+
+  // ------------------------------------------------------------------ thermo (display only)
+  const KAPPA = 0.2854, EPS = 0.62197, RD = 287.04, CP = 1005.7, LV0 = 2.501e6;
+  const esw = T => 6.1094 * Math.exp(17.625 * T / (T + 243.04));
+  function dTdp(p, T) {
+    const t = T + 273.15, es = esw(T), rs = EPS * es / (p - es), lv = LV0 - 2370 * T;
+    return (RD * t + lv * rs) / (p * (CP + lv * lv * rs * EPS / (RD * t * t)));
+  }
+  function moistCurve(T0, p0, pEnd, dp) {
+    const pts = [[p0, T0]]; let p = p0, T = T0;
+    while (p - dp >= pEnd - 1e-9) {
+      const hh = -dp;
+      const k1 = dTdp(p, T), k2 = dTdp(p + hh / 2, T + hh / 2 * k1), k3 = dTdp(p + hh / 2, T + hh / 2 * k2), k4 = dTdp(p + hh, T + hh * k3);
+      T += hh / 6 * (k1 + 2 * k2 + 2 * k3 + k4); p += hh; pts.push([p, T]);
+    }
+    return pts;
+  }
+
+  // ------------------------------------------------------------------ data loading
+  async function getJSON(url) {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(url + ' -> HTTP ' + r.status);
+    return r.json();
+  }
+  function hashParams() {
+    const o = {}; (location.hash || '').replace(/^#/, '').split('&').forEach(kv => { const [a, b] = kv.split('='); if (a) o[a] = decodeURIComponent(b || ''); });
+    return o;
+  }
+  function writeHash() {
+    const p = ['stn=' + state.stn, 'run=' + state.run, 'k=' + state.k, 'view=' + state.mode];
+    history.replaceState(null, '', '#' + p.join('&'));
+  }
+
+  async function init() {
+    try {
+      const [index, catalog] = await Promise.all([getJSON('data/index.json'), getJSON('clouds.json')]);
+      state.index = index; state.catalog = catalog;
+      catalog.clouds.forEach(c => state.cat[c.id] = c);
+      state.fam = catalog.families;
+      getJSON('data/cloud_credits.json').then(c => { state.credits = c; if (state.data) renderCards(); }).catch(() => {});
+    } catch (e) { return fatal('Could not load data: ' + e.message); }
+    const hp = hashParams();
+    const stns = Object.keys(state.index.stations);
+    if (!stns.length) return fatal('No soundings have been archived yet. Run the update workflow (or python -m cloudsonde.fetch).');
+    $('#selStation').replaceChildren(...stns.map(s => h('option', { value: s, text: `${s} - ${state.index.stations[s].name}` })));
+    state.stn = stns.includes(hp.stn) ? hp.stn : (stns.includes(state.index.default_station) ? state.index.default_station : stns[0]);
+    state.mode = hp.view === 'pm' ? 'pm' : 'am';
+    $('#tabAm').classList.toggle('on', state.mode === 'am'); $('#tabPm').classList.toggle('on', state.mode === 'pm');
+    await selectStation(state.stn, hp.run, hp.k != null ? +hp.k : null);
+    $('#selStation').addEventListener('change', e => selectStation(e.target.value));
+    $('#selRun').addEventListener('change', e => loadRun(e.target.value));
+    $('#tabAm').addEventListener('click', () => setMode('am'));
+    $('#tabPm').addEventListener('click', () => setMode('pm'));
+    $('#tmax').addEventListener('input', e => { state.k = +e.target.value; renderAll(true); });
+    window.addEventListener('hashchange', () => {
+      const q = hashParams(); if (!q.stn || !state.index.stations[q.stn]) return;
+      state.mode = q.view === 'pm' ? 'pm' : 'am'; $('#tabAm').classList.toggle('on', state.mode === 'am'); $('#tabPm').classList.toggle('on', state.mode === 'pm');
+      if (q.stn !== state.stn) selectStation(q.stn, q.run, q.k != null ? +q.k : null);
+      else if (q.run && q.run !== state.run) loadRun(q.run, q.k != null ? +q.k : null);
+      else { if (q.k != null && !isNaN(+q.k)) { state.k = clamp(+q.k, 0, state.data.scenarios.length - 1); $('#tmax').value = state.k; } renderAll(true); }
+    });
+    $('#tmaxReset').addEventListener('click', () => { state.k = state.data.meta.default_scenario; $('#tmax').value = state.k; renderAll(true); });
+  }
+  function fatal(msg) {
+    $('#headline').textContent = msg;
+    return null;
+  }
+  async function selectStation(stn, run, k) {
+    state.stn = stn; $('#selStation').value = stn;
+    const runs = state.index.stations[stn].runs;
+    $('#selRun').replaceChildren(...runs.map(r => h('option', { value: r, text: `${r.slice(0, 4)}-${r.slice(4, 6)}-${r.slice(6, 8)} ${r.slice(8)}Z` })));
+    await loadRun(runs.includes(run) ? run : runs[0], k);
+  }
+  async function loadRun(run, k) {
+    state.run = run; $('#selRun').value = run;
+    try { state.data = await getJSON(`data/runs/${run}/${state.stn}.json`); }
+    catch (e) { return fatal('Could not load sounding: ' + e.message); }
+    const n = state.data.scenarios.length;
+    state.k = clamp(k != null && !isNaN(k) ? k : state.data.meta.default_scenario, 0, n - 1);
+    const t = $('#tmax'); t.max = n - 1; t.value = state.k;
+    state.sel = null; state.hl = null;
+    renderAll(false);
+  }
+  function setMode(m) {
+    state.mode = m;
+    $('#tabAm').classList.toggle('on', m === 'am'); $('#tabPm').classList.toggle('on', m === 'pm');
+    $('#tabAm').setAttribute('aria-selected', m === 'am'); $('#tabPm').setAttribute('aria-selected', m === 'pm');
+    renderAll(true);
+  }
+
+  // ------------------------------------------------------------------ accessors
+  const scen = () => state.data.scenarios[state.mode === 'am' ? 0 : state.k];
+  const layers = () => state.data.layers;
+  function famColor(f) { return (state.fam[f] || {}).color || '#999'; }
+  function topGenus(L) {
+    let best = null, bw = -1;
+    for (const g in L.genera) if (L.genera[g] > bw) { bw = L.genera[g]; best = g; }
+    return best;
+  }
+  function interp1(xs, ys, x) { // xs ascending
+    if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+    let i = 1; while (xs[i] < x) i++;
+    const a = ys[i - 1], b = ys[i];
+    if (a == null || b == null) return null;
+    return a + (b - a) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+  }
+  function profileAt(p) { // by ln(p)
+    const S = state.data.sounding, xs = S.p.map(v => -Math.log(v)), x = -Math.log(p), o = { p };
+    for (const k of ['z_agl', 't', 'td', 'rh_w', 'rh_i', 'rh_eff', 'wdir', 'wspd']) o[k] = interp1(xs, S[k], x);
+    return o;
+  }
+  function pAtZ(zAgl) { // pressure at a height AGL
+    const S = state.data.sounding;
+    const lnp = interp1(S.z_agl, S.p.map(Math.log), zAgl);
+    return Math.exp(lnp);
+  }
+
+  // ------------------------------------------------------------------ SKEW-T
+  const SK = { W: 700, H: 760, L: 52, T: 14, PW: 520, PH: 668, pBot: 1050, pTop: 150, tMin: -40, sx: 6.4, skew: 0.85 };
+  const yOf = p => SK.T + SK.PH * Math.log(p / SK.pTop) / Math.log(SK.pBot / SK.pTop);
+  const xOf = (T, p) => SK.L + (T - SK.tMin) * SK.sx + (SK.T + SK.PH - yOf(p)) * SK.skew;
+  const pOfY = y => SK.pTop * Math.exp((y - SK.T) / SK.PH * Math.log(SK.pBot / SK.pTop));
+  const path = pts => pts.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('');
+
+  function fitSkew() { // choose tMin (5 degC steps) so the T/Td/parcel curves are centred in the plot
+    const S = state.data.sounding, sc = scen(); let lo = 1e9, hi = -1e9;
+    const upd = (T, p) => { if (T == null || p < 180) return; const x = T * SK.sx + (SK.T + SK.PH - yOf(p)) * SK.skew; lo = Math.min(lo, x); hi = Math.max(hi, x); };
+    S.p.forEach((p, i) => { upd(S.t[i], p); upd(S.td[i], p); });
+    state.data.parcel_p.forEach((p, i) => upd(sc.parcel_t[i], p));
+    const margin = Math.max((SK.PW - (hi - lo)) / 2, 18);
+    SK.tMin = Math.round((lo - margin) / SK.sx / 5) * 5;
+  }
+  function drawSkew() {
+    const d = state.data, S = d.sounding, svg = $('#skew');
+    fitSkew();
+    svg.replaceChildren();
+    const defs = el('defs', {}, svg);
+    const cp = el('clipPath', { id: 'plotclip' }, defs); el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH }, cp);
+    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: '#0a0f14' }, svg);
+    const g = el('g', { 'clip-path': 'url(#plotclip)' }, svg);
+    const grid = el('g', { fill: 'none', 'stroke-width': 1 }, g);
+
+    // isotherms
+    for (let T = -140; T <= 50; T += 10) {
+      const hot = T === 0, cold = T === -20 || T === -40;
+      el('path', { d: path([[xOf(T, SK.pBot), yOf(SK.pBot)], [xOf(T, SK.pTop), yOf(SK.pTop)]]),
+        stroke: hot ? '#6baed6' : cold ? '#9ecae133' : '#ffffff14', 'stroke-width': hot ? 1.6 : 1, 'stroke-dasharray': hot ? '' : '' }, grid);
+    }
+    // isobars
+    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200, 150]) el('path', { d: path([[SK.L, yOf(p)], [SK.L + SK.PW, yOf(p)]]), stroke: '#ffffff22' }, grid);
+    // dry adiabats
+    for (let th = -40; th <= 200; th += 10) {
+      const pts = []; for (let p = SK.pBot; p >= SK.pTop; p -= 25) { const T = (th + 273.15) * Math.pow(p / 1000, KAPPA) - 273.15; pts.push([xOf(T, p), yOf(p)]); }
+      el('path', { d: path(pts), stroke: '#fdae6b24', 'stroke-width': 1 }, grid);
+    }
+    // moist adiabats
+    for (let T0 = -24; T0 <= 36; T0 += 4) {
+      const pts = moistCurve(T0, 1000, SK.pTop, 25).map(([p, T]) => [xOf(T, p), yOf(p)]);
+      el('path', { d: path(pts), stroke: '#74c47633', 'stroke-width': 1, 'stroke-dasharray': '3 3' }, grid);
+    }
+    // mixing ratio lines
+    for (const w of [1, 2, 4, 8, 16, 24]) {
+      const pts = []; for (let p = SK.pBot; p >= 600; p -= 50) { const e = p * w / (622 + w), l = Math.log(e / 6.1094); const Td = 243.04 * l / (17.625 - l); pts.push([xOf(Td, p), yOf(p)]); }
+      el('path', { d: path(pts), stroke: '#9ecae133', 'stroke-width': 1, 'stroke-dasharray': '1 4' }, grid);
+    }
+
+    // cloud layer bands (observed)
+    const bands = el('g', {}, g);
+    const pm = state.mode === 'pm';
+    layers().forEach((L, i) => {
+      const y0 = yOf(L.p_top), y1 = yOf(L.p_base), col = famColor(L.family), on = state.hl === i;
+      const r = el('rect', { x: SK.L, y: y0, width: SK.PW, height: Math.max(y1 - y0, 3), fill: col, 'fill-opacity': on ? .36 : .17, stroke: col, 'stroke-opacity': on ? 1 : .55, 'stroke-width': on ? 1.5 : .8 }, bands);
+      r.classList.add(pm ? 'dim' : 'x'); if (pm) r.style.opacity = .7;
+    });
+    // convective cloud band (afternoon scenario)
+    const sc = scen();
+    if (sc.cloud && sc.cloud.prob >= .2) {
+      const pb = pAtZ(sc.cloud.base_agl), pt = pAtZ(Math.min(sc.cloud.top_agl, S.z_agl[S.z_agl.length - 1]));
+      el('rect', { x: SK.L, y: yOf(pt), width: SK.PW, height: Math.max(yOf(pb) - yOf(pt), 3), fill: famColor('convective'), 'fill-opacity': .14 * (.4 + sc.cloud.prob),
+        stroke: famColor('convective'), 'stroke-dasharray': '5 3', 'stroke-opacity': .9 }, bands);
+    }
+
+    // profiles
+    const segs = (arr, col, w) => {
+      let cur = [];
+      const flush = () => { if (cur.length > 1) el('path', { d: path(cur), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linejoin': 'round' }, g); cur = []; };
+      arr.forEach((v, i) => { if (v == null) flush(); else cur.push([xOf(v, S.p[i]), yOf(S.p[i])]); });
+      flush();
+    };
+    segs(S.td, '#4daf4a', 2.6); segs(S.t, '#e41a1c', 2.6);
+
+    // parcel
+    const pp = d.parcel_p, pt = sc.parcel_t;
+    el('path', { d: path(pp.map((p, i) => [xOf(pt[i], p), yOf(p)])), fill: 'none', stroke: '#e78ac3', 'stroke-width': 1.9, 'stroke-dasharray': '6 4' }, g);
+
+    // frame and labels
+    el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: 'none', stroke: '#3b4a5a' }, svg);
+    for (const p of [1000, 900, 800, 700, 600, 500, 400, 300, 200]) el('text', { x: SK.L - 6, y: yOf(p) + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#94a3b2' }, svg).textContent = p;
+    for (let T = -120; T <= 60; T += 10) {
+      const x = xOf(T, SK.pBot); if (x < SK.L + 4 || x > SK.L + SK.PW - 4) continue;
+      el('text', { x, y: SK.T + SK.PH + 14, 'text-anchor': 'middle', 'font-size': 11, fill: T === 0 ? '#6baed6' : '#94a3b2' }, svg).textContent = T;
+    }
+    el('text', { x: SK.L + SK.PW / 2, y: SK.H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: '#94a3b2' }, svg).textContent = 'Temperature (°C) at 1050 hPa  |  pressure (hPa)';
+    // height ticks (AGL, km) on the left of the pressure labels would clash, so put them on the right edge
+    for (const zk of [1, 2, 3, 4, 6, 8, 10, 12]) {
+      const p = pAtZ(zk * 1000); if (!(p >= SK.pTop)) continue;
+      const y = yOf(p);
+      el('path', { d: path([[SK.L + SK.PW - 6, y], [SK.L + SK.PW, y]]), stroke: '#94a3b2' }, svg);
+      el('text', { x: SK.L + SK.PW - 9, y: y + 3.5, 'text-anchor': 'end', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = zk + ' km';
+    }
+
+    // layer labels
+    const lab = el('g', {}, svg); let lastY = -99;
+    layers().slice().sort((a, b) => yOf(a.p_base) - yOf(b.p_base)).reverse().forEach(L => {
+      const gid = topGenus(L), c = state.cat[gid]; if (!c) return;
+      const ymid = (yOf(L.p_top) + yOf(L.p_base)) / 2; let y = ymid; if (Math.abs(y - lastY) < 14) y = lastY - 14; lastY = y;
+      const txt = `${c.abbr} ${km(L.base_agl)}-${km(L.top_agl)} km`;
+      el('rect', { x: SK.L + 6, y: y - 9, width: txt.length * 5.9 + 10, height: 15, rx: 3, fill: '#0a0f14', 'fill-opacity': .82, stroke: famColor(L.family), 'stroke-opacity': .7 }, lab);
+      el('text', { x: SK.L + 11, y: y + 2.5, 'font-size': 10.5, fill: '#e8eef4' }, lab).textContent = txt;
+    });
+
+    // wind barbs
+    const wx = SK.L + SK.PW + 56;
+    el('text', { x: wx, y: SK.T + 8, 'text-anchor': 'middle', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'kt';
+    for (let p = 1000; p >= 200; p -= 50) {
+      const o = profileAt(p); if (o.wspd == null || o.wdir == null) continue;
+      barb(svg, wx, yOf(p), o.wdir, o.wspd);
+    }
+
+    // crosshair layer (updated on hover)
+    const ch = el('g', { id: 'xh', style: 'pointer-events:none' }, svg);
+    el('path', { id: 'xhLine', stroke: '#ffffffaa', 'stroke-width': 1, 'stroke-dasharray': '4 3', d: '' }, ch);
+    el('circle', { id: 'xhT', r: 4, fill: '#e41a1c', stroke: '#fff', 'stroke-width': 1, display: 'none' }, ch);
+    el('circle', { id: 'xhTd', r: 4, fill: '#4daf4a', stroke: '#fff', 'stroke-width': 1, display: 'none' }, ch);
+    const hit = el('rect', { x: SK.L, y: SK.T, width: SK.PW, height: SK.PH, fill: 'transparent' }, svg);
+    hit.addEventListener('mousemove', ev => hover(ev, svg));
+    hit.addEventListener('mouseleave', () => { $('#xhLine').setAttribute('d', ''); $('#xhT').setAttribute('display', 'none'); $('#xhTd').setAttribute('display', 'none'); $('#readout').textContent = 'Hover the diagram to interrogate the sounding.'; });
+  }
+
+  function barb(svg, x, y, dir, spd) {
+    const s = Math.round(spd / 5) * 5, L = 30, a = dir * Math.PI / 180, sx = Math.sin(a), sy = -Math.cos(a), px = -sy, py = sx;
+    const g = el('g', { stroke: '#cfd8e0', 'stroke-width': 1.3, fill: 'none' }, svg);
+    if (s < 5) { el('circle', { cx: x, cy: y, r: 3.5 }, g); return; }
+    el('path', { d: `M${x} ${y}L${x + sx * L} ${y + sy * L}` }, g);
+    let rem = s, cur = L;
+    while (rem >= 50) { const x0 = x + sx * cur, y0 = y + sy * cur, x1 = x + sx * (cur - 6), y1 = y + sy * (cur - 6);
+      el('path', { d: `M${x0} ${y0}L${x0 + px * 11} ${y0 + py * 11}L${x1} ${y1}Z`, fill: '#cfd8e0' }, g); cur -= 8; rem -= 50; }
+    while (rem >= 10) { const x0 = x + sx * cur, y0 = y + sy * cur; el('path', { d: `M${x0} ${y0}L${x0 + px * 11 - sx * 4} ${y0 + py * 11 - sy * 4}` }, g); cur -= 4.5; rem -= 10; }
+    if (rem >= 5) { if (cur === L) cur -= 4.5; const x0 = x + sx * cur, y0 = y + sy * cur; el('path', { d: `M${x0} ${y0}L${x0 + px * 6 - sx * 2} ${y0 + py * 6 - sy * 2}` }, g); }
+  }
+
+  function hover(ev, svg) {
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const p = clamp(pOfY(q.y), 100.5, state.data.sounding.p[0]);
+    const o = profileAt(p), y = yOf(p);
+    $('#xhLine').setAttribute('d', path([[SK.L, y], [SK.L + SK.PW, y]]));
+    const tC = $('#xhT'), tdC = $('#xhTd');
+    if (o.t != null) { tC.setAttribute('cx', xOf(o.t, p)); tC.setAttribute('cy', y); tC.removeAttribute('display'); }
+    if (o.td != null) { tdC.setAttribute('cx', xOf(o.td, p)); tdC.setAttribute('cy', y); tdC.removeAttribute('display'); } else tdC.setAttribute('display', 'none');
+    let inL = '';
+    layers().forEach(L => { if (o.z_agl >= L.base_agl - 25 && o.z_agl <= L.top_agl + 25) inL = ' | in ' + (state.cat[topGenus(L)] || {}).name; });
+    const f = (v, n) => v == null ? '--' : v.toFixed(n);
+    $('#readout').innerHTML = `<b>${Math.round(p)}</b> hPa  <b>${km(o.z_agl)}</b> km AGL (${kft(o.z_agl)} kft)  T <b>${f(o.t, 1)}</b>  Td <b>${f(o.td, 1)}</b> &deg;C<br>` +
+      `RHw <b>${f(o.rh_w, 0)}</b>%  RHi <b>${f(o.rh_i, 0)}</b>%  wind <b>${o.wdir == null ? '--' : Math.round(o.wdir)}&deg;/${o.wspd == null ? '--' : Math.round(o.wspd)}</b> kt${inL}`;
+  }
+
+  // ------------------------------------------------------------------ cloud glyphs (shared by column and card fallbacks)
+  // Each draws into <g>, within box x0..x1, from yb (base, larger y) up to yt (top).
+  function puff(g, cx, cy, r, fill, op) { el('circle', { cx, cy, r, fill, 'fill-opacity': op }, g); }
+  function cloudFill(dark) { return dark ? '#7d8791' : '#f2f6fa'; }
+
+  function glyph(g, kind, x0, x1, yb, yt, cover, op, seed) {
+    const R = rng(seed || 7), w = x1 - x0, ht = Math.max(yb - yt, 6);
+    const white = '#f2f6fa', grey = '#aab4be', dark = '#6b7580';
+    const n = Math.max(1, Math.round(1 + cover * 4));
+    switch (kind) {
+      case 'fog': {
+        el('rect', { x: x0, y: yt, width: w, height: ht, fill: '#dfe7ee', 'fill-opacity': .55 * op }, g);
+        for (let i = 0; i < 5; i++) el('ellipse', { cx: x0 + R() * w, cy: yt + R() * ht, rx: w * .25, ry: 5, fill: '#fff', 'fill-opacity': .25 * op }, g);
+        break; }
+      case 'sheet': case 'sheet-high': case 'deep': {
+        const col = kind === 'deep' ? dark : kind === 'sheet-high' ? '#e8eef6' : grey;
+        el('rect', { x: x0, y: yt, width: w, height: Math.max(ht, 10), rx: Math.min(ht / 2, 12), fill: col, 'fill-opacity': (kind === 'sheet-high' ? .42 : .75) * op * (.55 + .45 * cover) }, g);
+        for (let i = 0; i < 6; i++) el('path', { d: `M${x0 + R() * w * .6} ${yt + 3 + R() * (ht - 6)}h${w * (.25 + R() * .3)}`, stroke: '#fff', 'stroke-opacity': .25 * op, 'stroke-width': 1.2 }, g);
+        if (kind === 'deep') for (let i = 0; i < 26; i++) { const x = x0 + R() * w; el('path', { d: `M${x} ${yb + 4}l-3 ${24 + R() * 34}`, stroke: '#cfe0ef', 'stroke-opacity': .35 * op, 'stroke-width': 1 }, g); }
+        break; }
+      case 'puffs': {
+        const rows = ht > 26 ? 2 : 1, r0 = clamp(ht / (rows * 1.6), 5, 15);
+        for (let r = 0; r < rows; r++) for (let i = 0; i < n * 2; i++) {
+          const cx = x0 + (i + .3 + R() * .4) * w / (n * 2), cy = yb - r * r0 * 1.2 - R() * 3, rr = r0 * (.7 + R() * .5);
+          puff(g, cx, cy - rr * .35, rr, r ? white : '#dfe7ee', .9 * op); puff(g, cx + rr * .6, cy, rr * .75, white, .9 * op); }
+        break; }
+      case 'grain': {
+        for (let i = 0; i < 18 + n * 12; i++) puff(g, x0 + R() * w, yt + R() * ht, 1.7 + R() * 1.2, '#fff', .7 * op);
+        break; }
+      case 'turrets': {
+        for (let i = 0; i < n * 2; i++) { const cx = x0 + (i + .5) * w / (n * 2), hh = clamp(ht, 10, 26) * (.6 + R() * .6);
+          el('rect', { x: cx - 6, y: yb - hh, width: 12, height: hh, rx: 4, fill: white, 'fill-opacity': .9 * op }, g);
+          puff(g, cx, yb - hh, 6.5, white, .9 * op); }
+        el('rect', { x: x0 + 4, y: yb - 5, width: w - 8, height: 6, rx: 3, fill: grey, 'fill-opacity': .8 * op }, g);
+        break; }
+      case 'cu-small': case 'cu-mid': case 'cu-tall': case 'cb': {
+        const tall = kind === 'cu-tall' || kind === 'cb';
+        const nn = tall ? Math.max(1, Math.round(cover * 2) || 1) : n;
+        for (let i = 0; i < nn; i++) {
+          const cx = x0 + (i + .5) * w / nn + (R() - .5) * 6, tw = Math.min(w / nn * .9, tall ? 50 : 42);
+          const rows = Math.max(2, Math.min(10, Math.round(ht / (tw * .3))));
+          for (let r = 0; r < rows; r++) {
+            const f = r / (rows - 1), wf = tw * (1 - (tall ? .6 : .45) * f), cnt = Math.max(1, Math.round(wf / (tw * .3))), rr = wf / cnt * .62;
+            const cy = yb - rr * .7 - f * Math.max(ht - rr * 1.7, 0), shade = f > .55 ? '#ffffff' : f > .25 ? '#e6edf3' : '#cfd8e0';
+            for (let j = 0; j < cnt; j++) puff(g, cx - wf / 2 + (j + .5) * wf / cnt + (R() - .5) * 2, cy + (R() - .5) * 2, rr * (.9 + R() * .25), shade, .96 * op);
+          }
+          el('rect', { x: cx - tw * .5, y: yb - 2, width: tw, height: 3, rx: 1.5, fill: kind === 'cu-small' ? '#9aa6b2' : '#6b7580', 'fill-opacity': .85 * op }, g);
+          if (kind === 'cb') {
+            el('ellipse', { cx: cx + tw * .15, cy: yt + 7, rx: tw * 1.35, ry: 7, fill: '#ffffff', 'fill-opacity': .88 * op }, g);
+            el('path', { d: `M${cx - tw * .25} ${yb}l-4 24M${cx + tw * .05} ${yb}l-4 30M${cx + tw * .3} ${yb}l-4 22`, stroke: '#bcd0e0', 'stroke-opacity': .55 * op, 'stroke-width': 1.2 }, g);
+          }
+        }
+        break; }
+      case 'wisps': {
+        for (let i = 0; i < 5 + n; i++) { const x = x0 + R() * w * .8, y = yt + R() * ht, l = w * (.15 + R() * .2);
+          el('path', { d: `M${x} ${y}q${l * .5} ${-6 - R() * 6} ${l} ${-3 + R() * 6}q${l * .2} 4 ${l * .35} 8`, fill: 'none', stroke: '#fff', 'stroke-opacity': .8 * op, 'stroke-width': 1.6, 'stroke-linecap': 'round' }, g); }
+        break; }
+      case 'contrail': {
+        for (let i = 0; i < 3; i++) { const y = yt + i * 7 + R() * 4; el('path', { d: `M${x0 + R() * 30} ${y + 6}L${x1 - R() * 30} ${y - 4}`, stroke: '#fff', 'stroke-opacity': .85 * op, 'stroke-width': 1.8 - i * .4, 'stroke-linecap': 'round' }, g); }
+        break; }
+    }
+  }
+
+  function glyphSVG(kind) { // small illustration used when no photo is available
+    const s = el('svg', { viewBox: '0 0 160 100', preserveAspectRatio: 'xMidYMid slice' });
+    const d = el('defs', {}, s), gr = el('linearGradient', { id: 'sg' + kind, x1: 0, y1: 0, x2: 0, y2: 1 }, d);
+    el('stop', { offset: 0, 'stop-color': '#16457a' }, gr); el('stop', { offset: 1, 'stop-color': '#7fb0dd' }, gr);
+    el('rect', { width: 160, height: 100, fill: `url(#sg${kind})` }, s);
+    const g = el('g', {}, s);
+    const spec = { fog: [20, 88, 40, 0], sheet: [0, 45, 25, 0], 'sheet-high': [0, 30, 14, 0], deep: [0, 55, 20, 0], puffs: [5, 52, 28, 0], grain: [0, 55, 12, 0], turrets: [0, 52, 40, 0],
+      'cu-small': [0, 80, 66, 0], 'cu-mid': [0, 90, 55, 0], 'cu-tall': [0, 92, 24, 0], cb: [0, 92, 22, 0], wisps: [0, 52, 22, 0], contrail: [0, 52, 20, 0] }[kind] || [0, 60, 30, 0];
+    const [x0, yb, yt] = [spec[0] + 4, spec[1], spec[2]];
+    glyph(g, kind, x0, 156, yb, yt, .8, 1, 11);
+    if (['cu-small', 'cu-mid', 'cu-tall', 'cb', 'fog'].includes(kind)) el('rect', { y: 92, width: 160, height: 8, fill: '#2f5a37' }, s);
+    return s;
+  }
+
+  // ------------------------------------------------------------------ SKY COLUMN
+  const CO = { W: 380, H: 760, T: 24, B: 712, zMax: 14000, rx0: 40, rx1: 132, sx0: 150, sx1: 372 };
+  // piecewise-linear height scale: the lowest 3 km get 40% of the column so low clouds stay legible
+  const ZB = [[0, 0], [3000, .40], [6000, .64], [14000, 1]];
+  const yz = z => { z = clamp(z, 0, CO.zMax); let f = 1; for (let i = 1; i < ZB.length; i++) if (z <= ZB[i][0]) { f = ZB[i - 1][1] + (z - ZB[i - 1][0]) / (ZB[i][0] - ZB[i - 1][0]) * (ZB[i][1] - ZB[i - 1][1]); break; } return CO.B - f * (CO.B - CO.T); };
+
+  function drawColumn() {
+    const d = state.data, S = d.sounding, svg = $('#column'); svg.replaceChildren();
+    const defs = el('defs', {}, svg), gr = el('linearGradient', { id: 'skyg', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+    el('stop', { offset: 0, 'stop-color': '#07152b' }, gr); el('stop', { offset: .6, 'stop-color': '#1f4c85' }, gr); el('stop', { offset: 1, 'stop-color': '#7fb0dd' }, gr);
+    const cp = el('clipPath', { id: 'colclip' }, defs); el('rect', { x: CO.sx0, y: CO.T, width: CO.sx1 - CO.sx0, height: CO.B - CO.T }, cp);
+    el('rect', { x: CO.sx0, y: CO.T, width: CO.sx1 - CO.sx0, height: CO.B - CO.T, fill: 'url(#skyg)' }, svg);
+
+    // height axis + gridlines
+    for (const z of [0, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 14000]) {
+      el('path', { d: `M${CO.rx0} ${yz(z)}H${CO.sx1}`, stroke: '#ffffff1c' }, svg);
+      el('text', { x: CO.rx0 - 5, y: yz(z) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: '#94a3b2' }, svg).textContent = z / 1000;
+    }
+    el('text', { x: 10, y: 14, 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'km AGL';
+
+    // effective-RH profile
+    el('rect', { x: CO.rx0, y: CO.T, width: CO.rx1 - CO.rx0, height: CO.B - CO.T, fill: '#0a0f14', 'fill-opacity': .78 }, svg);
+    const rx = v => CO.rx0 + clamp(v, 0, 100) / 100 * (CO.rx1 - CO.rx0);
+    for (const v of [25, 50, 75]) el('path', { d: `M${rx(v)} ${CO.T}V${CO.B}`, stroke: '#ffffff14' }, svg);
+    el('path', { d: `M${rx(90)} ${CO.T}V${CO.B}`, stroke: '#fec44f', 'stroke-dasharray': '4 3', 'stroke-opacity': .85 }, svg);
+    el('text', { x: rx(90), y: CO.T - 5, 'text-anchor': 'middle', 'font-size': 9.5, fill: '#fec44f' }, svg).textContent = '90';
+    el('text', { x: (CO.rx0 + CO.rx1) / 2, y: CO.B + 16, 'text-anchor': 'middle', 'font-size': 10, fill: '#94a3b2' }, svg).textContent = 'effective RH %';
+    const pts = []; S.rh_eff.forEach((v, i) => { if (v != null && S.z_agl[i] <= CO.zMax) pts.push([rx(v), yz(S.z_agl[i])]); });
+    if (pts.length > 1) {
+      el('path', { d: path(pts), fill: 'none', stroke: '#9ecae1', 'stroke-width': 1.8 }, svg);
+      layers().forEach((L, i) => { // highlight the profile inside each detected layer
+        const seg = []; S.rh_eff.forEach((v, j) => { if (v != null && S.z_agl[j] >= L.base_agl - 40 && S.z_agl[j] <= L.top_agl + 40) seg.push([rx(v), yz(S.z_agl[j])]); });
+        if (seg.length > 1) el('path', { d: path(seg), fill: 'none', stroke: famColor(L.family), 'stroke-width': state.hl === i ? 4 : 3, 'stroke-linecap': 'round' }, svg);
+      });
+    }
+
+    // temperature reference lines (0 and -20 C) from the sounding
+    for (const [Tref, col] of [[0, '#9ecae1'], [-20, '#bcbddc']]) {
+      let zz = null; for (let i = 1; i < S.t.length; i++) if ((S.t[i - 1] - Tref) * (S.t[i] - Tref) <= 0 && S.t[i] !== S.t[i - 1]) { zz = S.z_agl[i - 1] + (Tref - S.t[i - 1]) / (S.t[i] - S.t[i - 1]) * (S.z_agl[i] - S.z_agl[i - 1]); break; }
+      if (Tref === 0 && S.t[0] <= 0) zz = 0;
+      if (zz != null && zz < CO.zMax) { el('path', { d: `M${CO.rx0} ${yz(zz)}H${CO.sx1}`, stroke: col, 'stroke-dasharray': '2 4', 'stroke-opacity': .9 }, svg);
+        el('text', { x: CO.sx1 - 3, y: yz(zz) - 3, 'text-anchor': 'end', 'font-size': 9.5, fill: col }, svg).textContent = Tref + '°C'; }
+    }
+
+    // sun, ground
+    el('circle', { cx: CO.sx1 - 26, cy: CO.T + 26, r: 9, fill: '#ffd966', 'fill-opacity': .95 }, svg);
+    const ground = el('g', {}, svg);
+    el('rect', { x: CO.rx0, y: CO.B, width: CO.sx1 - CO.rx0, height: CO.H - CO.B, fill: '#233a2a' }, ground);
+    el('path', { d: `M${CO.sx0} ${CO.B}q40 -14 80 0t80 0V${CO.B + 1}H${CO.sx0}Z`, fill: '#2f5a37' }, ground);
+    el('text', { x: CO.sx0 + 6, y: CO.B + 28, 'font-size': 10.5, fill: '#bcd9c2' }, ground).textContent = `${state.stn} ground (${Math.round(d.meta.station_elev_m)} m MSL)`;
+
+    // clouds
+    const cl = el('g', { 'clip-path': 'url(#colclip)' }, svg), items = [], pm = state.mode === 'pm', sc = scen();
+    layers().forEach((L, i) => {
+      const gid = topGenus(L), c = state.cat[gid]; if (!c) return;
+      const pf = pm ? (L.persistence || 1) : 1, cover = clamp((L.cover || 0) * pf, 0, 1), op = clamp(.35 + L.prob * .65, .3, 1) * (pm ? .55 + .45 * pf : 1);
+      const kind = gid === 'ns' ? 'deep' : c.glyph, yb = L.surface_based && gid === 'fog' ? yz(0) : yz(L.base_agl), yt = yz(L.top_agl);
+      items.push({ id: gid, i, L, z0: L.base_agl, z1: L.top_agl, cover, op, kind, yb, yt, p: L.prob * pf });
+    });
+    if (pm && sc.cloud && sc.cloud.prob >= .15) {
+      let gid = null, bp = 0; for (const k of ['sc', 'cu_hum', 'cu_med', 'cg', 'cb']) { const e = sc.genera[k]; if (e && e.src !== 'layer' && e.p > bp) { bp = e.p; gid = k; } }
+      if (gid && gid !== 'sc') { const c = state.cat[gid], cc = sc.cloud;
+        items.push({ id: gid, i: -1, conv: true, z0: cc.base_agl, z1: Math.min(cc.top_agl, CO.zMax), cover: clamp(cc.cover / Math.max(cc.prob, .01), .15, 1), op: clamp(.4 + cc.prob * .6, .4, 1), kind: c.glyph, yb: yz(cc.base_agl), yt: yz(Math.min(cc.top_agl, CO.zMax)), p: cc.prob }); }
+    }
+    const cg = d.layer_genera.contrail;
+    if (cg && cg.p >= .35) { const e = (pm ? sc : d.scenarios[0]).genera.contrail; if (e && e.base != null) items.push({ id: 'contrail', i: -2, z0: e.base, z1: e.top, cover: 1, op: .5 + e.p * .5, kind: 'contrail', yb: yz(e.base), yt: yz(e.top), p: e.p }); }
+    items.sort((a, b) => b.z0 - a.z0).forEach((it, n) => {
+      const g = el('g', { class: 'cloud-g', tabindex: 0 }, cl);
+      glyph(g, it.kind, CO.sx0 + 4, CO.sx1 - 4, it.yb, it.yt, it.cover, it.op, 31 + n * 17);
+      const nm = state.cat[it.id].name;
+      el('title', {}, g).textContent = `${nm}: ${km(it.z0)}-${km(it.z1)} km AGL (${kft(it.z0)}-${kft(it.z1)} kft), likelihood ${pct(it.p)}`;
+      g.addEventListener('click', () => { if (it.i >= 0) { state.hl = it.i; renderAll(true); } openDetail(it.id); });
+      it.g = g;
+    });
+
+    // labels (stacked so they never overlap)
+    const lab = el('g', {}, svg); let last = 1e9;
+    items.slice().sort((a, b) => ((a.yb + a.yt) / 2) - ((b.yb + b.yt) / 2)).reverse().forEach(it => {
+      let y = (it.yb + it.yt) / 2; if (last - y < 15) y = last - 15; last = y;
+      const txt = `${state.cat[it.id].abbr} ${kft(it.z0)}-${kft(it.z1)} kft`;
+      el('rect', { x: CO.sx0 + 4, y: y - 10, width: txt.length * 5.8 + 10, height: 15, rx: 3, fill: '#0a0f14', 'fill-opacity': .78, stroke: it.conv ? famColor('convective') : famColor(state.cat[it.id].family), 'stroke-opacity': .8 }, lab);
+      el('text', { x: CO.sx0 + 9, y: y + 1.5, 'font-size': 10, fill: '#e8eef4' }, lab).textContent = txt;
+    });
+    if (!items.length) el('text', { x: (CO.sx0 + CO.sx1) / 2, y: (CO.T + CO.B) / 2, 'text-anchor': 'middle', 'font-size': 13, fill: '#e8eef4', 'fill-opacity': .85 }, svg).textContent = 'No cloud layers indicated';
+
+    $('#colNote').innerHTML = pm
+      ? `<b>Afternoon</b>, high ${Math.round(scen().tmax_f)}&deg;F: 12Z layers faded by persistence, plus heated-parcel cloud.`
+      : `<b>12Z snapshot</b>: layers detected in the observed profile.`;
+  }
+
+  // ------------------------------------------------------------------ interpretation + slider
+  function renderInterp() {
+    const d = state.data, m = d.meta, sc = scen(), am = d.scenarios[0], pmS = d.scenarios[state.k];
+    $('#headline').innerHTML = (state.mode === 'am' ? am.headline : pmS.headline).replace(/^([^:]+):/, '<b>$1:</b>');
+    const lows = layers().filter(L => (L.cover || 0) >= .5).sort((a, b) => a.base_agl - b.base_agl);
+    const ceil = lows[0] ? `${ft(lows[0].base_agl).toLocaleString()} ft AGL` : 'unlimited';
+    const idx = d.indices, fz = idx.freezing_level_agl;
+    const chips = [
+      ['Sky 12Z', am.sky_label.replace(/ \(.*\)/, '')],
+      ['Sky PM', pmS.sky_label.replace(/ \(.*\)/, '')],
+      ['Ceiling (12Z)', ceil],
+      ['Freezing level', fz == null ? 'n/a' : fz === 0 ? 'surface' : `${ft(fz).toLocaleString()} ft`],
+    ];
+    if (m.cu_onset_f != null) chips.push(['Cu onset', `≥${Math.round(m.cu_onset_f)}°F`]);
+    $('#chips').replaceChildren(...chips.map(([a, b]) => h('span', { class: 'chip' }, a + ' ', h('b', { text: b }))));
+  }
+  function renderHeat() {
+    const m = state.data.meta, s = state.data.scenarios, k = state.k, S = s[k];
+    $('#tmaxOut').textContent = `${Math.round(S.tmax_f)}°F / ${S.tmax_c.toFixed(1)}°C`;
+    const src = m.tmax_source === 'estimate' ? 'forecast high unavailable; mixing estimate' : (m.tmax_source || '');
+    $('#tmaxSrc').textContent = k === m.default_scenario ? src : `default ${Math.round(m.tmax_f)}°F (${src})`;
+    $('#heatMin').textContent = `${Math.round(s[0].tmax_f)}°F (12Z sfc)`;
+    $('#heatMax').textContent = `${Math.round(s[s.length - 1].tmax_f)}°F`;
+    $('#heatOnset').textContent = m.cu_onset_f != null ? `cumulus need ≥ ${Math.round(m.cu_onset_f)}°F` : 'no cumulus in this range';
+  }
+
+  // ------------------------------------------------------------------ cards
+  function genusProb(id, S) { const e = S.genera[id]; return e ? e.p : 0; }
+  function whyText(id) { // {head: one line for cards, lines: full reasoning for the dialog}
+    const d = state.data, S = scen(), lg = d.layer_genera[id], e = S.genera[id], lines = [], heads = [];
+    if (lg && lg.reasons.length) { heads.push(lg.reasons[0]); lines.push(...(lg.detail || lg.reasons)); }
+    if (e && e.src !== 'layer') { const n = (state.mode === 'pm' ? S : d.scenarios[0]).notes; if (!heads.length) heads.push(n[0]); lines.push(...n); }
+    if (!heads.length) { const t = 'Not indicated by this sounding. ' + (state.cat[id] || {}).signal; heads.push(t); lines.push(t); }
+    return { head: heads[0], lines };
+  }
+  function renderCards() {
+    const d = state.data, am = d.scenarios[0], pm = d.scenarios[state.k];
+    const ids = state.catalog.clouds.map(c => c.id);
+    const score = id => Math.max(genusProb(id, am), genusProb(id, pm));
+    ids.sort((a, b) => score(b) - score(a) || ids.indexOf(a) - ids.indexOf(b));
+    const top = ids.slice(0, 6);
+    $('#cards').replaceChildren(...top.map(id => card(id, am, pm)));
+  }
+  function card(id, am, pm) {
+    const c = state.cat[id], pa = genusProb(id, am), pp = genusProb(id, pm), fam = state.fam[c.family] || {};
+    const e = (pm.genera[id] || am.genera[id]) || null;
+    const alt = e && e.base != null ? `${km(e.base)}-${km(e.top)} km AGL  (${kft(e.base)}-${kft(e.top)} kft)` : `typical ${c.typical}`;
+    const shot = h('div', { class: 'shot' });
+    attachPhoto(shot, c);
+    const fchip = h('span', { class: 'fam', text: fam.label || c.family }); fchip.style.borderLeftColor = famColor(c.family); shot.append(fchip);
+    const b = (cls, lab, v) => [h('span', { text: lab }), h('div', { class: 'bar ' + cls }, (() => { const i = h('i'); i.style.width = pct(v); return i; })()), h('em', { text: pct(v) })];
+    const why = whyText(id).head;
+    const node = h('button', { class: 'card' + (Math.max(pa, pp) < .05 ? ' off' : '') + (state.sel === id ? ' sel' : ''), type: 'button', 'aria-label': `${c.name}, details`, onclick: () => openDetail(id) },
+      shot,
+      h('div', { class: 'cbody' },
+        h('div', { class: 'cname' }, h('b', { text: c.name }), h('span', { text: c.abbr })),
+        h('div', { class: 'bars' }, ...b('am', 'AM', pa), ...b('pm', 'PM', pp)),
+        h('div', { class: 'calt', text: alt }),
+        h('div', { class: 'cwhy', text: why })));
+    return node;
+  }
+
+  // Photo resolution: local file (downloaded by scripts/fetch_cloud_images.py) -> Wikipedia lead image -> drawn illustration
+  const wikiCache = {};
+  async function wikiImage(title) {
+    if (wikiCache[title] !== undefined) return wikiCache[title];
+    const u = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages|info&inprop=url&piprop=thumbnail&pithumbsize=720&titles=' + encodeURIComponent(title);
+    try {
+      const j = await (await fetch(u)).json(), pg = Object.values(j.query.pages)[0];
+      wikiCache[title] = pg && pg.thumbnail ? { src: pg.thumbnail.source, page: pg.fullurl } : null;
+    } catch (e) { wikiCache[title] = null; }
+    return wikiCache[title];
+  }
+  function attachPhoto(box, c) {
+    const credit = h('span', { class: 'credit' }), img = h('img', { alt: c.name + ' cloud photo', loading: 'lazy' });
+    const cr = state.credits[c.id];
+    const fallbackGlyph = () => { img.remove(); box.prepend(glyphSVG(c.glyph)); credit.textContent = 'illustration'; };
+    img.addEventListener('error', async function once() {
+      img.removeEventListener('error', once);
+      const w = await wikiImage(c.wiki);
+      if (w) { img.addEventListener('error', fallbackGlyph, { once: true }); img.src = w.src; credit.textContent = 'Photo via Wikipedia'; credit.title = w.page; }
+      else fallbackGlyph();
+    });
+    img.addEventListener('load', () => { if (img.src.includes('img/clouds/') && cr) credit.textContent = `Photo: ${cr.author || 'Wikimedia Commons'} · ${cr.license || ''}`; });
+    img.src = `img/clouds/${c.id}.jpg`;
+    box.append(img, credit);
+  }
+
+  function openDetail(id) {
+    const c = state.cat[id], d = state.data, am = d.scenarios[0], pm = d.scenarios[state.k];
+    state.sel = id;
+    const body = $('#detailBody'); body.replaceChildren();
+    const shot = h('div', { class: 'shot' }); attachPhoto(shot, c);
+    const e = pm.genera[id] || am.genera[id];
+    body.append(shot, h('h3', { text: `${c.name} (${c.abbr})` }),
+      h('p', { text: `${state.fam[c.family].label} cloud. Typical heights: ${c.typical}.` }),
+      h('h4', { text: 'What you would see' }), h('p', { text: c.look }),
+      h('h4', { text: 'What the sounding must show' }), h('p', { text: c.signal }),
+      h('h4', { text: `Likelihood here: 12Z ${pct(genusProb(id, am))} · afternoon ${pct(genusProb(id, pm))}` + (e && e.base != null ? ` · ${km(e.base)}-${km(e.top)} km AGL` : '') }),
+      h('ul', {}, ...whyText(id).lines.map(t => h('li', { text: t }))),
+      c.wmo ? h('p', {}, h('a', { href: c.wmo, target: '_blank', rel: 'noopener', text: 'Reference photos: WMO International Cloud Atlas \u2197' })) : null);
+    const dlg = $('#detail'); if (!dlg.open) dlg.showModal();
+    dlg.addEventListener('close', () => { state.sel = null; renderCards(); }, { once: true });
+  }
+
+  // ------------------------------------------------------------------ tables
+  function renderTables() {
+    const d = state.data, I = d.indices, m = d.meta, sp = I.sfc_parcel;
+    const f = (v, u, n) => v == null ? 'n/a' : (n != null ? (+v).toFixed(n) : v) + (u || '');
+    const rows = [
+      ['Valid', m.valid_label || '-'], ['Station elevation', f(m.station_elev_m, ' m', 0)],
+      ['Surface T / Td', `${f(I.sfc_t, '', 1)} / ${f(I.sfc_td, '', 1)} °C`], ['Surface RH', f(I.sfc_rh, '%')],
+      ['Freezing level', I.freezing_level_agl == null ? 'n/a' : I.freezing_level_agl === 0 ? 'surface' : `${km(I.freezing_level_agl)} km AGL`],
+      ['Precipitable water', f(I.pwat_mm, ' mm')], ['Lapse rate 700-500 hPa', f(I.lapse_700_500, ' K/km')],
+      ['Humidity data to', f(I.rh_top_hpa, ' hPa', 0)],
+      ['12Z sfc parcel LCL', f(sp.lcl_agl, ' m', 0)], ['12Z sfc parcel LFC', f(sp.lfc_agl, ' m', 0)],
+      ['12Z sfc parcel CAPE / CIN', `${f(sp.cape, '', 0)} / ${f(sp.cin, '', 0)} J/kg`],
+      ['Scenario thermal top', f(state.data.scenarios[state.k].thermal_top_agl, ' m', 0)],
+      ['Scenario mixed-layer LCL', f(state.data.scenarios[state.k].lcl_agl, ' m', 0)],
+      ['Scenario CAPE / CIN', `${f(state.data.scenarios[state.k].cape, '', 0)} / ${f(state.data.scenarios[state.k].cin, '', 0)} J/kg`],
+    ];
+    $('#indices').replaceChildren(...rows.flatMap(([a, b]) => [h('dt', { text: a }), h('dd', { text: b })]));
+
+    const t = $('#layerTable');
+    const head = h('thead', {}, h('tr', {}, ...['Layer', 'km AGL', 'T \u00B0C', 'RHw/RHi', 'Prob', 'Cover', 'Wind'].map(x => h('th', { text: x }))));
+    const body = h('tbody', {}, ...layers().map((L, i) => {
+      const gid = topGenus(L), c = state.cat[gid] || { name: gid };
+      const dot = h('span', { class: 'dot' }); dot.style.background = famColor(L.family);
+      const tr = h('tr', { class: state.hl === i ? 'sel' : '', onclick: () => { state.hl = state.hl === i ? null : i; renderAll(true); } },
+        h('td', {}, dot, c.name), h('td', { text: `${km(L.base_agl)}-${km(L.top_agl)}` }),
+        h('td', { text: `${L.t_base.toFixed(0)}/${L.t_top.toFixed(0)}` }), h('td', { text: L.t_mid < -5 ? `${L.rhw_peak}/${L.rhi_peak}%` : `${L.rhw_peak}%` }), h('td', { text: pct(L.prob) }), h('td', { text: pct(L.cover) }),
+        h('td', { text: L.wind_kt == null ? '-' : `${Math.round(L.wind_dir)}°/${Math.round(L.wind_kt)}` }));
+      tr.title = L.reasons.join('\n'); return tr;
+    }));
+    if (!layers().length) body.append(h('tr', {}, h('td', { colspan: 7, text: 'No moist layers detected (dry column or humidity data missing).' })));
+    t.replaceChildren(head, body);
+  }
+
+  // ------------------------------------------------------------------ top-level render
+  function renderHeader() {
+    const m = state.data.meta;
+    const b = $('#badgeSource'); b.textContent = m.source === 'iem' ? 'IEM RAOB' : 'SPC RAOB'; b.title = m.source_url || '';
+    $('#badgeDemo').classList.toggle('on', !!m.synthetic);
+    $('#footSource').innerHTML = (m.source_url ? `Source: <a href="${m.source_url}" target="_blank" rel="noopener">${m.source === 'iem' ? 'Iowa Environmental Mesonet RAOB archive' : 'NOAA/NWS Storm Prediction Center sounding'}</a>` : 'Source: demo (synthetic) data') +
+      ` · analysis generated ${m.generated ? m.generated.replace('T', ' ').replace('Z', ' UTC') : ''}`;
+    document.title = `${state.stn} ${m.valid_label || ''} - Cloud Sounding Viewer`;
+  }
+  function renderAll(light) {
+    if (!state.data) return;
+    renderHeader(); renderInterp(); renderHeat(); drawSkew(); drawColumn(); renderCards(); renderTables(); writeHash();
+  }
+
+  init();
+  window.CSV = { state, renderAll };   // handy in the console / for tests
+})();

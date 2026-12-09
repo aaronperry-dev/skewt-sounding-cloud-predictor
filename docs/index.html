@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Sounding Viewer - overhead cloud prediction from 12Z soundings</title>
+<meta name="description" content="Interrogates daily 12Z SPC skew-T soundings and predicts which cloud types may be seen overhead.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 48 32" aria-hidden="true"><path d="M12 28a9 9 0 0 1-1-17.9A12 12 0 0 1 34 9a9.5 9.5 0 0 1 3 18.6V28z" fill="#9ecae1"/></svg>
+    <div>
+      <h1>Cloud Sounding Viewer</h1>
+      <p>What will the sky look like overhead? Read from the 12Z upper-air sounding.</p>
+    </div>
+  </div>
+  <div class="controls">
+    <label>Station
+      <select id="selStation" aria-label="Sounding station"></select>
+    </label>
+    <label>Run
+      <select id="selRun" aria-label="Sounding run"></select>
+    </label>
+    <span id="badgeSource" class="badge" title="">-</span>
+    <span id="badgeDemo" class="badge demo" title="This is invented test data, not an observation">DEMO - synthetic data</span>
+  </div>
+</header>
+
+<main class="grid">
+
+  <!-- ============ SKEW-T ============ -->
+  <section class="panel p-skew" aria-label="Skew-T log-P diagram">
+    <div class="panel-head">
+      <h2>Skew-T log-P</h2>
+      <div class="legend">
+        <i class="sw t"></i>T <i class="sw td"></i>Td <i class="sw parcel"></i>Parcel
+        <i class="sw cl low"></i><i class="sw cl mid"></i><i class="sw cl high"></i>Cloud layers
+      </div>
+    </div>
+    <div id="readout" class="readout">Hover the diagram to interrogate the sounding.</div>
+    <svg id="skew" viewBox="0 0 700 760" role="img" aria-label="Skew-T diagram"></svg>
+  </section>
+
+  <!-- ============ SKY COLUMN ============ -->
+  <section class="panel p-col" aria-label="Sky cross-section">
+    <div class="panel-head">
+      <h2>Sky overhead</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabAm" class="tab on" aria-selected="true">12Z morning</button>
+        <button role="tab" id="tabPm" class="tab" aria-selected="false">Afternoon</button>
+      </div>
+    </div>
+    <div class="readout small" id="colNote">Height above ground. Left: effective RH. Right: predicted cloud.</div>
+    <svg id="column" viewBox="0 0 380 760" role="img" aria-label="Predicted cloud layers by height"></svg>
+  </section>
+
+  <!-- ============ PREDICTIONS ============ -->
+  <section class="panel p-pred" aria-label="Cloud predictions">
+    <div class="interp" id="interp">
+      <div class="headline" id="headline"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="heat" id="heat">
+      <div class="heat-row">
+        <label for="tmax">Afternoon high</label>
+        <output id="tmaxOut"></output>
+        <span id="tmaxSrc" class="muted"></span>
+        <button id="tmaxReset" class="btn" type="button">Reset</button>
+      </div>
+      <input id="tmax" type="range" min="0" max="30" step="1" value="0" aria-label="Afternoon high temperature scenario">
+      <div class="heat-scale"><span id="heatMin"></span><span id="heatOnset" class="muted"></span><span id="heatMax"></span></div>
+    </div>
+
+    <div class="tbl-block">
+      <h2>Detected moist layers (12Z)</h2>
+      <div class="tablewrap"><table id="layerTable"></table></div>
+    </div>
+    <div class="tbl-block">
+      <h2>Sounding indices</h2>
+      <dl id="indices" class="kv"></dl>
+    </div>
+  </section>
+</main>
+
+<section class="gallery" aria-label="Predicted cloud types">
+  <div class="gal-head">
+    <h2>Cloud types most likely overhead</h2>
+    <span class="muted fine">AM = 12Z snapshot &middot; PM = afternoon at the chosen high. Click a card for details. Percentages are relative confidence, not calibrated probabilities.</span>
+  </div>
+  <div class="cards" id="cards" aria-live="polite"></div>
+</section>
+
+<section class="lower">
+  <div class="panel p-how">
+    <h2>How it works</h2>
+    <details open>
+      <summary>Method and caveats</summary>
+      <ol>
+        <li>The profile is interpolated to 50 m steps above ground. An <b>effective RH</b> is formed: RH over water for T &ge; -10 &deg;C, and RH over ice (rescaled to match at -10 &deg;C) for colder air, so one threshold serves liquid and ice clouds.</li>
+        <li>Runs where effective RH &ge; 85% are merged into layers; the saturated core (&ge; 90%) sets base and top. Layer probability is a logistic function of peak RH; cover follows a Sundqvist-style RH-to-cloud-fraction curve.</li>
+        <li>Each layer is typed from its height, temperature, thickness, the lapse rate inside it compared with the moist-adiabatic rate, a capping inversion above it, and mixing below it.</li>
+        <li>For daytime cumulus a <b>mixed-layer parcel</b> is heated to the chosen afternoon high and lifted. Cumulus form when the thermal top is above the parcel's LCL; depth, top temperature and CAPE give humilis / mediocris / congestus / cumulonimbus.</li>
+        <li>Layer clouds are assumed to persist into the afternoon by a fixed factor per type (fog mostly burns off, stratus thins).</li>
+      </ol>
+      <p><b>Limits.</b> This is a rules-of-thumb reading of one profile, not a forecast model. It cannot see vertical motion, fronts arriving later, terrain or lake effects, and radiosonde humidity is least reliable when cold. The balloon also drifts downwind. Thresholds live in <code>src/cloudsonde/rules.py</code>.</p>
+    </details>
+  </div>
+</section>
+
+<footer class="foot">
+  <span id="footSource"></span>
+  <span>Analysis: Cloud Sounding Viewer (heuristic, not an official NWS product)</span>
+  <span class="muted">Photos: Wikimedia Commons contributors, see credit under each image.</span>
+</footer>
+
+<dialog id="detail">
+  <form method="dialog" class="dlg-close"><button class="btn" aria-label="Close">Close</button></form>
+  <div id="detailBody"></div>
+</dialog>
+
+<script src="app.js" defer></script>
+</body>
+</html>

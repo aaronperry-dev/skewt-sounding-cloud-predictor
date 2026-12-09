@@ -1,0 +1,116 @@
+"""Download openly-licensed cloud photographs from Wikimedia Commons into docs/img/clouds/.
+
+For every cloud in docs/clouds.json this:
+  1. asks Wikipedia for the lead image of the cloud's article,
+  2. reads that file's licence/author from Wikimedia Commons,
+  3. keeps it only if the licence is free to redistribute with attribution
+     (CC0 / public domain / CC BY / CC BY-SA, no NC or ND), and
+  4. saves a ~800 px JPEG plus author/licence info in docs/data/cloud_credits.json,
+     which the web page prints under each photo.
+
+WMO International Cloud Atlas photos are deliberately NOT used: its copyright page allows
+personal, non-commercial copying only and forbids redistribution. The page links to the Atlas
+instead (the "wmo" field in clouds.json).
+
+Run from the repo root (needs network, e.g. a GitHub Actions runner):
+    python scripts/fetch_cloud_images.py [--force]
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import pathlib
+import re
+import sys
+import time
+
+import requests
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+UA = "cloudsonde-dashboard/0.1 (personal weather dashboard; https://github.com/aaronperry-dev) python-requests"
+WIKI = "https://en.wikipedia.org/w/api.php"
+COMMONS = "https://commons.wikimedia.org/w/api.php"
+
+
+def license_ok(short_name: str) -> bool:
+    """True for CC0 / public domain / CC BY(-SA); False for NC, ND, fair-use or unknown."""
+    s = (short_name or "").strip().lower()
+    if not s or any(bad in s for bad in ("-nc", " nc", "-nd", " nd", "fair use", "non-free", "all rights")):
+        return False
+    return s.startswith(("cc0", "public domain", "pd", "cc by", "cc-by", "attribution"))
+
+
+def clean_html(v: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", v or ""))).strip()
+
+
+def lead_image(session, title):
+    r = session.get(WIKI, params=dict(action="query", format="json", redirects=1, prop="pageimages",
+                                      piprop="name|thumbnail", pithumbsize=800, titles=title), timeout=30)
+    r.raise_for_status()
+    page = next(iter(r.json()["query"]["pages"].values()))
+    if "thumbnail" not in page or "pageimage" not in page:
+        return None
+    return page["pageimage"], page["thumbnail"]["source"]
+
+
+def file_meta(session, filename):
+    r = session.get(COMMONS, params=dict(action="query", format="json", prop="imageinfo",
+                                         iiprop="extmetadata|url", titles="File:" + filename), timeout=30)
+    r.raise_for_status()
+    page = next(iter(r.json()["query"]["pages"].values()))
+    info = (page.get("imageinfo") or [{}])[0]
+    md = info.get("extmetadata", {})
+    g = lambda k: clean_html(md.get(k, {}).get("value", ""))
+    return dict(author=g("Artist") or "Unknown author", license=g("LicenseShortName"), license_url=g("LicenseUrl"),
+                page=info.get("descriptionurl"), title=filename)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--force", action="store_true")
+    args = ap.parse_args()
+    catalog = json.loads((ROOT / "docs" / "clouds.json").read_text())["clouds"]
+    out_dir = ROOT / "docs" / "img" / "clouds"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cred_path = ROOT / "docs" / "data" / "cloud_credits.json"
+    credits = json.loads(cred_path.read_text()) if cred_path.exists() else {}
+    s = requests.Session()
+    s.headers["User-Agent"] = UA
+    got = skipped = 0
+    for c in catalog:
+        dest = out_dir / f"{c['id']}.jpg"
+        if dest.exists() and c["id"] in credits and not args.force:
+            skipped += 1
+            continue
+        try:
+            li = lead_image(s, c["wiki"])
+            if not li:
+                print(f"  {c['id']}: no lead image for '{c['wiki']}'")
+                continue
+            filename, thumb = li
+            meta = file_meta(s, filename)
+            if not license_ok(meta["license"]):
+                print(f"  {c['id']}: skipped, licence '{meta['license']}' is not freely redistributable ({filename})")
+                continue
+            img = s.get(thumb, timeout=60)
+            img.raise_for_status()
+            if "jpeg" not in img.headers.get("content-type", ""):
+                print(f"  {c['id']}: skipped, not a JPEG ({img.headers.get('content-type')})")
+                continue
+            dest.write_bytes(img.content)
+            credits[c["id"]] = meta
+            got += 1
+            print(f"  {c['id']}: {filename} - {meta['author']} - {meta['license']}")
+        except Exception as exc:
+            print(f"  {c['id']}: failed ({exc})")
+        time.sleep(0.5)
+    cred_path.parent.mkdir(parents=True, exist_ok=True)
+    cred_path.write_text(json.dumps(credits, indent=1, ensure_ascii=False))
+    print(f"photos: {got} downloaded, {skipped} already present, {len(catalog) - got - skipped} fell back")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
