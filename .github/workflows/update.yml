@@ -15,6 +15,10 @@ on:
         description: "Re-fetch even if already archived"
         type: boolean
         default: false
+      obs_only:
+        description: "Only re-pull METAR/ASOS observations for records already archived"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["docs/**", "src/**", "config/**", "scripts/**", ".github/workflows/update.yml"]
@@ -59,13 +63,14 @@ jobs:
           ARGS=""
           if [ -n "${{ github.event.inputs.date }}" ]; then ARGS="$ARGS --date ${{ github.event.inputs.date }}"; fi
           if [ "${{ github.event.inputs.force }}" = "true" ]; then ARGS="$ARGS --force"; fi
+          if [ "${{ github.event.inputs.obs_only }}" = "true" ]; then ARGS="$ARGS --obs-only"; fi
           python -m cloudsonde.fetch $ARGS
 
-      - name: Commit archive and photos
+      - name: Commit archive, station list and photos
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A docs/data docs/img
+          git add -A docs/data docs/img config     # config/obs_stations.json = cached METAR station list
           if git diff --cached --quiet; then
             echo "nothing new to commit"
           else
