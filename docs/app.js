@@ -29,6 +29,7 @@
   const kft = m => (m * 3.28084 / 1000).toFixed(1);
   const cToF = c => c * 9 / 5 + 32;
   const pct = x => Math.round(x * 100) + '%';
+  const MIN_SHOW_PCT = 10;     // cloud types below this likelihood (AM and PM) are not listed in the gallery
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const rng = seed => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 
@@ -436,7 +437,7 @@
     el('text', { x: CO.sx0 + 6, y: CO.B + 28, 'font-size': 10.5, fill: '#bcd9c2' }, ground).textContent = `${state.stn} ground (${Math.round(d.meta.station_elev_m)} m MSL)`;
 
     // clouds
-    const cl = el('g', { 'clip-path': 'url(#colclip)' }, svg), items = [], pm = state.mode === 'pm', sc = scen();
+    const cl = el('g', { 'clip-path': 'url(#colclip)' }, svg), items = [], pm = state.mode === 'pm', sc = scen(), usedPhotos = new Set();
     layers().forEach((L, i) => {
       const gid = topGenus(L), c = state.cat[gid]; if (!c) return;
       const pf = pm ? (L.persistence || 1) : 1, cover = clamp((L.cover || 0) * pf, 0, 1), op = clamp(.35 + L.prob * .65, .3, 1) * (pm ? .55 + .45 * pf : 1);
@@ -452,7 +453,8 @@
     if (cg && cg.p >= .35) { const e = (pm ? sc : d.scenarios[0]).genera.contrail; if (e && e.base != null) items.push({ id: 'contrail', i: -2, z0: e.base, z1: e.top, cover: 1, op: .5 + e.p * .5, kind: 'contrail', yb: yz(e.base), yt: yz(e.top), p: e.p }); }
     items.sort((a, b) => b.z0 - a.z0).forEach((it, n) => {
       const g = el('g', { class: 'cloud-g', tabindex: 0 }, cl);
-      glyph(g, it.kind, CO.sx0 + 4, CO.sx1 - 4, it.yb, it.yt, it.cover, it.op, 31 + n * 17);
+      if (photoBand(g, defs, it, n)) usedPhotos.add(it.id);
+      else glyph(g, it.kind, CO.sx0 + 4, CO.sx1 - 4, it.yb, it.yt, it.cover, it.op, 31 + n * 17);
       const nm = state.cat[it.id].name;
       el('title', {}, g).textContent = `${nm}: ${km(it.z0)}-${km(it.z1)} km AGL (${kft(it.z0)}-${kft(it.z1)} kft), likelihood ${pct(it.p)}`;
       g.addEventListener('click', () => { if (it.i >= 0) { state.hl = it.i; renderAll(true); } openDetail(it.id); });
@@ -481,6 +483,7 @@
         el('text', { x: CO.sx1 - 16, y: y + 1.5, 'text-anchor': 'end', 'font-size': 9.5, fill: '#fff' }, og).textContent = txt;
       });
     }
+    renderColCredits(usedPhotos);
     const obsN = !pm ? obsTicks().length : 0;
     $('#colNote').innerHTML = pm
       ? `<b>Afternoon</b>, high ${Math.round(scen().tmax_f)}&deg;F: 12Z layers faded by persistence, plus heated-parcel cloud.`
@@ -554,6 +557,29 @@
   }
   const seenIn = id => (obsBlock() ? obsBlock().stations.filter(s => (s.types || []).some(t => t.genus === id)).map(s => s.icao) : []);
 
+  // A real photo of the cloud genus, cropped to the layer's height band with soft edges so it blends into the sky.
+  // Returns false (so the drawn glyph is used) when the photo is missing or fails to load.
+  const photoOk = {};     // id -> true/false once known
+  function photoBand(g, defs, it, n) {
+    if (photoOk[it.id] === false) return false;
+    const x0 = CO.sx0 + 2, x1 = CO.sx1 - 2, w = x1 - x0, mid = (it.yb + it.yt) / 2, h0 = Math.abs(it.yb - it.yt);
+    const hh = Math.max(h0 + 14, it.kind === 'deep' ? 90 : 54), y0 = mid - hh / 2;
+    const mk = el('mask', { id: 'pm' + n, maskUnits: 'userSpaceOnUse', x: x0 - 10, y: y0 - 10, width: w + 20, height: hh + 20 }, defs);
+    const bl = el('filter', { id: 'pb' + n, x: '-30%', y: '-60%', width: '160%', height: '220%' }, defs);
+    el('feGaussianBlur', { stdDeviation: Math.min(9, hh / 5) }, bl);
+    el('rect', { x: x0 + 8, y: y0 + Math.min(10, hh / 4), width: w - 16, height: hh - 2 * Math.min(10, hh / 4), rx: 10, fill: '#fff', filter: `url(#pb${n})` }, mk);
+    const img = el('image', { href: `img/clouds/${it.id}.jpg`, x: x0, y: y0, width: w, height: hh, preserveAspectRatio: 'xMidYMid slice',
+      mask: `url(#pm${n})`, opacity: clamp(it.op * (.55 + .45 * (it.cover || 0)), .35, 1) }, g);
+    img.addEventListener('error', () => { photoOk[it.id] = false; img.remove(); mk.remove(); bl.remove(); drawColumn(); }, { once: true });
+    img.addEventListener('load', () => { photoOk[it.id] = true; }, { once: true });
+    return true;
+  }
+  function renderColCredits(ids) {
+    const box = $('#colCredits'); if (!box) return;
+    const parts = [...ids].map(id => { const c = state.credits[id]; return c ? `${(state.cat[id] || {}).abbr || id}: ${c.author || 'Wikimedia Commons'}${c.license ? ' (' + c.license + ')' : ''}` : null; }).filter(Boolean);
+    box.textContent = parts.length ? 'Cloud photos: ' + parts.join(' \u00B7 ') + ' \u00B7 Wikimedia Commons' : '';
+  }
+
   // ------------------------------------------------------------------ interpretation + slider
   function renderInterp() {
     const d = state.data, m = d.meta, sc = scen(), am = d.scenarios[0], pmS = d.scenarios[state.k];
@@ -595,7 +621,8 @@
     const ids = state.catalog.clouds.map(c => c.id);
     const score = id => Math.max(genusProb(id, am), genusProb(id, pm));
     ids.sort((a, b) => score(b) - score(a) || ids.indexOf(a) - ids.indexOf(b));
-    const top = ids.slice(0, 6);
+    const top = ids.filter(id => Math.round(score(id) * 100) >= MIN_SHOW_PCT).slice(0, 6);   // single-digit likelihoods are hidden
+    if (!top.length) { $('#cards').replaceChildren(h('div', { class: 'muted nocards', text: `No cloud type reaches ${MIN_SHOW_PCT}% in this analysis (clear or nearly clear sky).` })); return; }
     $('#cards').replaceChildren(...top.map(id => card(id, am, pm)));
   }
   function card(id, am, pm) {

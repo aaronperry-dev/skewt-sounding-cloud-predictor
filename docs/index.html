@@ -55,6 +55,7 @@
     </div>
     <div class="readout small" id="colNote">Height above ground. Left: effective RH. Right: predicted cloud.</div>
     <svg id="column" viewBox="0 0 380 760" role="img" aria-label="Predicted cloud layers by height"></svg>
+    <div class="credits" id="colCredits"></div>
   </section>
 
   <!-- ============ PREDICTIONS ============ -->
@@ -107,7 +108,7 @@
 <section class="gallery" aria-label="Predicted cloud types">
   <div class="gal-head">
     <h2>Cloud types most likely overhead</h2>
-    <span class="muted fine">AM = 12Z snapshot &middot; PM = afternoon at the chosen high. Click a card for details. Percentages are relative confidence, not calibrated probabilities.</span>
+    <span class="muted fine">AM = 12Z snapshot &middot; PM = afternoon at the chosen high. Click a card for details. Types under 10% are hidden. Percentages are relative confidence, not calibrated probabilities.</span>
   </div>
   <div class="cards" id="cards" aria-live="polite"></div>
 </section>
