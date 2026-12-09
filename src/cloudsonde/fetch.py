@@ -83,7 +83,14 @@ def rebuild_index(out_dir: pathlib.Path, config: dict) -> dict:
         ent["runs"].sort(reverse=True)
     idx = dict(updated=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                default_station=config.get("default_station", "GYX"), stations=dict(sorted(stations.items())))
-    (out_dir / "index.json").write_text(json.dumps(idx, indent=1))
+    path = out_dir / "index.json"
+    try:                      # keep the file (and its timestamp) untouched if nothing changed, so no-op runs make no commit
+        old = json.loads(path.read_text())
+        if {k: v for k, v in old.items() if k != "updated"} == {k: v for k, v in idx.items() if k != "updated"}:
+            return old
+    except (OSError, ValueError):
+        pass
+    path.write_text(json.dumps(idx, indent=1))
     return idx
 
 
