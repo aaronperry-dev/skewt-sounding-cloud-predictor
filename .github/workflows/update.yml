@@ -75,18 +75,7 @@ jobs:
             echo "nothing new to commit"
           else
             git commit -m "Update soundings and cloud photos [skip ci]"
-            # Someone else (another run, or you from your computer) may push at the same moment: rebase onto the
-            # latest main (keeping this run's data files on any conflict) and retry instead of failing the build.
-            ok=0
-            for i in 1 2 3 4 5; do
-              if git pull --rebase --autostash -X theirs origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; then
-                ok=1; break
-              fi
-              echo "push attempt $i failed; retrying in $((i * 5))s"
-              git rebase --abort 2>/dev/null || true
-              sleep $((i * 5))
-            done
-            if [ "$ok" != "1" ]; then echo "::error::could not push the data commit after 5 attempts"; exit 1; fi
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push
           fi
 
       - uses: actions/configure-pages@v5
