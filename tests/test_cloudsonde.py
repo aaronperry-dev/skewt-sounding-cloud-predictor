@@ -388,3 +388,15 @@ def test_humid_layer_under_inversion_becomes_probable_stratocumulus():
 
 def test_same_humid_bump_without_inversion_is_not_a_layer():
     assert not [L for L in analyze(_bump_profile(False), dict(lat=44.0, lon=-70.0))["layers"] if L["capped_humid"]]
+
+
+def test_rebuild_index_is_a_noop_when_nothing_changed(tmp_path, winter):
+    rec = analyze(winter, dict(name="Gray", lat=43.89, lon=-70.25))
+    write_record(tmp_path, "2026120912", "GYX", rec)
+    cfg = dict(stations={"GYX": dict(name="Gray, ME", lat=43.89, lon=-70.25)}, default_station="GYX")
+    first = rebuild_index(tmp_path, cfg)
+    text = (tmp_path / "index.json").read_text()
+    again = rebuild_index(tmp_path, cfg)
+    assert (tmp_path / "index.json").read_text() == text and again["updated"] == first["updated"]
+    write_record(tmp_path, "2026121012", "GYX", rec)
+    assert "2026121012" in rebuild_index(tmp_path, cfg)["stations"]["GYX"]["runs"]
