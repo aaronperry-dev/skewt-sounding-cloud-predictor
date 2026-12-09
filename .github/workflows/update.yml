@@ -24,10 +24,7 @@ on:
     paths: ["docs/**", "src/**", "config/**", "scripts/**", ".github/workflows/update.yml"]
 
 permissions:
-  contents: write     # commit the archived JSON
-  pages: write
-  id-token: write
-  actions: read       # deploy-pages looks up the uploaded artifact; without this it finds 0 artifacts
+  contents: read
 
 concurrency:
   group: pages
@@ -36,9 +33,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: write     # commit the archived JSON
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -93,5 +91,19 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+
+  # Deploying in its own job (the layout GitHub documents) lets the uploaded artifact finish registering
+  # before deploy-pages looks it up; in a single job that lookup sometimes found "0 artifacts".
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      actions: read       # deploy-pages lists the run's artifacts
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
